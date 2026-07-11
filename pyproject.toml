@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nirspec-echelle-simulator"
+version = "0.1.0"
+description = "Interactive pre- and post-upgrade Keck NIRSPEC echelle format simulator"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+  {name = "NIRSPEC Echelle Simulator contributors"},
+]
+dependencies = [
+  "numpy>=1.23",
+  "scipy>=1.9",
+  "matplotlib>=3.6",
+  "PyQt5>=5.15",
+  "astropy>=5.2",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Astronomy",
+]
+
+[project.scripts]
+nirspec-echelle-simulator = "nirspec_echelle_simulator.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nirspec_echelle_simulator = [
+  "lib/echelle_simulator_data/data/skycalc_output/*.txt",
+]
+
