@@ -10,6 +10,12 @@ post-upgrade 2048 x 2048 H2RG detector.
 python -m pip install "git+https://github.com/odonoghuespace/nirspec-echelle-simulator.git"
 ```
 
+If Git is not installed, install directly from GitHub's source archive:
+
+```bash
+python -m pip install "https://github.com/odonoghuespace/nirspec-echelle-simulator/archive/refs/heads/main.zip"
+```
+
 Launch the application with:
 
 ```bash
