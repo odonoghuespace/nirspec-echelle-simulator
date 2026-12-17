@@ -9,9 +9,10 @@ post-upgrade 2048 x 2048 H2RG detector.
 [Open the web simulator](https://odonoghuespace.github.io/nirspec-echelle-simulator/).
 No installation or account is needed. **Angle** starts with the full order
 pattern for the selected configuration. **Full angle range** opens a 0–90°
-overview; **Detector** shows only the projected chip. Drag or use the arrow keys
-to pan, and scroll, pinch, or use the zoom buttons to zoom. Use **Move detector
-footprint** to change the grating setting by clicking or dragging in Angle view.
+overview; **Detector** shows only the projected chip. Drag the yellow footprint
+to adjust the grating angles. Drag elsewhere or use the arrow keys to pan, and
+scroll, pinch, or use the zoom buttons to zoom. The **Move detector footprint**
+tool also lets you click anywhere in Angle view to reposition it.
 Values outside the desktop's angle range are exploratory model output, not
 verified hardware settings.
 

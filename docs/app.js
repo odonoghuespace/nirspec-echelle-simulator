@@ -15,6 +15,7 @@ const palette = (t) => {
 let settings = { ...defaults }, model, width, height, frame, home, bounds;
 let highlighted = null, selected = null, drag = null, fitTicket = 0;
 let viewFixed = false, moveDetector = false, lines, lineRequest, overlayByOrder = new Map();
+let footprintHovered = false;
 const lineKeys = ['h3', 'eso', 'arc'];
 const pointers = new Map();
 const fullAngles = [0, 90, 0, 90];
@@ -358,7 +359,10 @@ function draw(c = ctx, backing = canvas) {
     placed.push(tag);
   }
   if (!detectorView) {
-    polygon(c, model.detector); c.strokeStyle = '#f3cf7c'; c.lineWidth = 1.7; c.stroke();
+    polygon(c, model.detector);
+    const active = c === ctx && (footprintHovered || drag?.box);
+    if (active) { c.fillStyle = '#f3cf7c18'; c.fill(); }
+    c.strokeStyle = active ? '#ffe5a9' : '#f3cf7c'; c.lineWidth = active ? 2.2 : 1.7; c.stroke();
   }
   c.restore();
   c.strokeStyle = '#65757d'; c.lineWidth = 1; c.strokeRect(left, top, w, h);
@@ -387,6 +391,7 @@ function pan(dx, dy) {
 
 function inspect(event) {
   const { offsetX: x, offsetY: y } = event;
+  footprintHovered = overFootprint(x, y);
   if (!frame || x < frame.left || x > frame.left + frame.w || y < frame.top || y > frame.bottom) {
     $('cursor').textContent = '\u2014'; highlight(null); return;
   }
@@ -443,7 +448,6 @@ $('contrast').onchange = () => syncControls();
 function setMoveDetector(state) {
   moveDetector = state;
   $('move-detector').setAttribute('aria-pressed', state);
-  canvas.classList.toggle('moving-detector', state);
 }
 
 function setAngles(ech, xd, sync = true) {
@@ -458,6 +462,7 @@ function setAngles(ech, xd, sync = true) {
 for (const btn of viewButtons) btn.onclick = () => {
   if (settings.view === btn.dataset.view) return;
   setMoveDetector(false);
+  footprintHovered = false;
   settings.view = btn.dataset.view; syncControls(); compute(true);
 };
 $('center').onclick = () => { settings.xd = centerDisperser(settings.filter); syncControls(); compute(); };
@@ -483,14 +488,30 @@ function insidePlot(x, y) {
   return x >= frame.left && x <= frame.left + frame.w && y >= frame.top && y <= frame.bottom;
 }
 
+function overFootprint(x, y) {
+  if (settings.view !== 'angle' || !frame || !insidePlot(x, y)) return false;
+  const corners = model.detector.map(toScreen);
+  if (!corners.every((p) => p.every(Number.isFinite))) return false;
+  const edges = corners.map((a, i) => [a, corners[(i + 1) % corners.length]]);
+  const signs = edges.map(([a, b]) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]));
+  return signs.every((v) => v >= 0) || signs.every((v) => v <= 0) ||
+    edges.some(([a, b]) => distToSegment(x, y, a, b) <= 5);
+}
+
 canvas.onpointerdown = (event) => {
   if (event.button !== 0 || pointers.size >= 2 || !frame) return;
   canvas.setPointerCapture(event.pointerId);
   const pos = { x: event.offsetX, y: event.offsetY };
   pointers.set(event.pointerId, pos);
-  if (pointers.size === 2) { drag = null; return; }
+  if (pointers.size === 2) {
+    if (drag?.box && drag.moved) syncControls();
+    drag = null; footprintHovered = false; return;
+  }
+  footprintHovered = overFootprint(pos.x, pos.y);
+  const place = moveDetector && insidePlot(pos.x, pos.y);
   drag = { start: pos, last: pos, ech: settings.ech, xd: settings.xd,
-    box: moveDetector && insidePlot(pos.x, pos.y), moved: false };
+    box: place || footprintHovered, place: place && !footprintHovered, moved: false };
+  draw();
 };
 canvas.onpointermove = (event) => {
   if (!pointers.has(event.pointerId)) { if (!pointers.size) inspect(event); return; }
@@ -515,7 +536,7 @@ canvas.onpointermove = (event) => {
 canvas.onpointerup = (event) => {
   if (!pointers.delete(event.pointerId)) return;
   if (drag?.box) {
-    if (!drag.moved && insidePlot(event.offsetX, event.offsetY)) setAngles(...toData(event.offsetX, event.offsetY));
+    if (drag.place && !drag.moved && insidePlot(event.offsetX, event.offsetY)) setAngles(...toData(event.offsetX, event.offsetY));
     else syncControls();
   }
   drag = null;
@@ -524,10 +545,10 @@ canvas.onpointerup = (event) => {
 canvas.onlostpointercapture = (event) => {
   if (pointers.delete(event.pointerId)) {
     if (drag?.box) syncControls();
-    drag = null;
+    drag = null; footprintHovered = false; draw();
   }
 };
-canvas.onpointerleave = () => { $('cursor').textContent = '\u2014'; highlight(null); };
+canvas.onpointerleave = () => { footprintHovered = false; $('cursor').textContent = '\u2014'; highlight(null); };
 canvas.onkeydown = (event) => {
   const actions = { ArrowLeft: () => pan(32, 0), ArrowRight: () => pan(-32, 0),
     ArrowUp: () => pan(0, 32), ArrowDown: () => pan(0, -32), '+': () => zoom(.7), '=': () => zoom(.7),

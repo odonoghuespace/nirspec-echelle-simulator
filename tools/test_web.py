@@ -136,19 +136,51 @@ def main():
 
         chart = page.locator('#plot')
         box = chart.bounding_box()
-        x, y = box['x'] + box['width'] * .5, box['y'] + box['height'] * .45
+        x, y = box['x'] + box['width'] * .20, box['y'] + box['height'] * .45
+        assert chart.evaluate('el => getComputedStyle(el).cursor') == 'grab'
+        angles = lambda: tuple(float(page.locator(f'#{k}').input_value()) for k in ('ech', 'xd'))
+        original_angles = angles()
         page.mouse.move(x, y)
         page.mouse.down()
+        assert chart.evaluate('el => getComputedStyle(el).cursor') == 'grabbing'
         page.mouse.move(x + 84, y + 37, steps=5)
         page.mouse.up()
+        assert angles() == original_angles
         panned = center_readout()
         assert panned != initial_readout
+
+        page.get_by_role('button', name='Reset plot view').click()
+        fx, fy = chart.evaluate('''async el => {
+          const { simulate, defaults } = await import('./model.js?v=2');
+          const m = simulate({...defaults, era: 'pre'});
+          const b = [...m.bounds];
+          for (const [x, y] of [...m.detector, ...m.orders.flatMap(o => o.angle)]) {
+            b[0] = Math.min(b[0], x - .12); b[1] = Math.max(b[1], x + .12);
+            b[2] = Math.min(b[2], y - .12); b[3] = Math.max(b[3], y + .12);
+          }
+          const [cx, cy] = [0, 1].map(i => m.detector.reduce((s, p) => s + p[i], 0) / 4);
+          const {width, height, left, top} = el.getBoundingClientRect();
+          return [left + 57 + (cx - b[0]) / (b[1] - b[0]) * (width - 77),
+                  top + 16 + (b[3] - cy) / (b[3] - b[2]) * (height - 66)];
+        }''')
+        page.mouse.click(fx, fy)
+        assert angles() == original_angles
+        page.mouse.move(fx, fy)
+        page.mouse.down()
+        page.mouse.move(fx + 55, fy - 20, steps=5)
+        page.mouse.up()
+        assert angles()[0] > original_angles[0] and angles()[1] > original_angles[1]
+        after_drag = center_readout()
+        assert after_drag.rsplit('\u00b7', 1)[-1].strip() == initial_readout.rsplit('\u00b7', 1)[-1].strip(), (initial_readout, after_drag)
+
+        panned = center_readout()
         page.locator('#xd').fill('33.85')
         assert center_readout().split('  ·  ')[-1] == panned.split('  ·  ')[-1]
         page.get_by_role('button', name='Full angle range').click()
         full = center_readout()
         assert full != panned
         page.get_by_role('button', name='Move detector footprint').click()
+        x = box['x'] + box['width'] * .5
         page.mouse.click(x, y)
         assert 1 < float(page.locator('#ech').input_value()) < 50
         assert page.locator('#model-warning').is_visible()
