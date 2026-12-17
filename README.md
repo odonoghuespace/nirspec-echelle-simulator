@@ -4,6 +4,20 @@ An interactive echelle-format simulator for the Keck NIRSPEC spectrograph.
 It supports the pre-upgrade 1024 x 1024 Aladdin III detector and the
 post-upgrade 2048 x 2048 H2RG detector.
 
+## Run in your browser
+
+[Open the web simulator](https://odonoghuespace.github.io/nirspec-echelle-simulator/).
+No installation or account is needed. The web version has interactive detector
+and angle views, a table of on-detector wavelength coverage, shareable settings
+in the URL, local FITS and FITS.gz header loading, and PNG export. Spectral-line
+overlays (H3+, arc, and SkyCalc) remain in the desktop version.
+
+The site is served from `docs/`. To test locally, run
+`python -m http.server 8000 --directory docs` and open `http://localhost:8000`.
+To compare the models and exercise the UI, install `playwright` with the Python
+package's dependencies, run `python -m playwright install chromium`, then run
+`python tools/test_web.py http://localhost:8000`.
+
 ## Install from GitHub
 
 ```bash
