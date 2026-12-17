@@ -10,7 +10,9 @@ post-upgrade 2048 x 2048 H2RG detector.
 No installation or account is needed. **Angle** starts with the full order
 pattern for the selected configuration. **Full angle range** opens a 0–90°
 overview; **Detector** shows only the projected chip. Drag the yellow footprint
-to adjust the grating angles. Drag elsewhere or use the arrow keys to pan, and
+to scan across the fixed order pattern and update the detector coverage. Direct
+entry in the Echelle field rebuilds the order pattern at that setting. Drag
+elsewhere or use the arrow keys to pan, and
 scroll, pinch, or use the zoom buttons to zoom. The **Move detector footprint**
 tool also lets you click anywhere in Angle view to reposition it.
 Values outside the desktop's angle range are exploratory model output, not

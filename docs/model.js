@@ -94,11 +94,11 @@ export function lineAcrossOrder(points, wavelength) {
   return [lerp(a, b, t), lerp(a, c, t), lerp(d, c, t)];
 }
 
-export function simulate({ era, filter, slit, ech, xd }) {
+export function simulate({ era, filter, slit, ech, xd, patternEch = ech }) {
   const profile = profiles[era];
   const [lo, hi, m, aspect] = filters[filter];
   const halfSlit = slits[slit][0] / (2 * profile.spatial);
-  const blaze = 1000 * ECH * Math.sin(ech * DEG);
+  const blaze = 1000 * ECH * Math.sin(patternEch * DEG);
   const orderOf = (w) => Math.floor(blaze / w + .5);
   const eAngle = (w, n) => Math.asin(w * n / (1000 * ECH));
   const gAngle = (w) => Math.asin(w * m / (1000 * XD));
@@ -110,7 +110,9 @@ export function simulate({ era, filter, slit, ech, xd }) {
     const angle = eAngle(w, order);
     if (Number.isFinite(angle)) { ex0 = Math.min(ex0, angle); ex1 = Math.max(ex1, angle); }
   }
-  const ex = Number.isFinite(ex0 + ex1) ? (ex0 + ex1) / 2 : ech * DEG;
+  const patternCenter = Number.isFinite(ex0 + ex1) ? (ex0 + ex1) / 2 : patternEch * DEG;
+  // Scanning the footprint offsets the detector projection, not the order geometry.
+  const ex = patternCenter + (ech - patternEch) * DEG;
   const gx = (xd - 25) * DEG;
   const gy0 = gAngle(lo), gy1 = gAngle(hi), gy = (gy0 + gy1) / 2;
   const h = (gy1 - gy0) * .75 * Math.max(1, aspect) / DEG;
@@ -123,7 +125,7 @@ export function simulate({ era, filter, slit, ech, xd }) {
     if (n <= 0) continue;
     const left = Math.max(lo, blaze / (n + .5));
     // At exploratory grazing angles, truncate a band at the real diffraction domain.
-    const right = Math.min(hi, blaze / (n - .5), ech > 80 ? 1000 * ECH / n : Infinity);
+    const right = Math.min(hi, blaze / (n - .5), patternEch > 80 ? 1000 * ECH / n : Infinity);
     const el = eAngle(left, n), er = eAngle(right, n), gl = gAngle(left), gr = gAngle(right);
     if (![el, er, gl, gr].every(Number.isFinite) || right <= left) continue;
     const vertices = [[el, gl, -halfSlit, left], [er, gr, -halfSlit, right],
@@ -138,5 +140,5 @@ export function simulate({ era, filter, slit, ech, xd }) {
     orders.push({ n, left, right, angle, pixel, visible, coverage: wave.length ? [Math.min(...wave), Math.max(...wave)] : null });
   }
   return { profile, orders, blaze, detector, passband: [lo, hi], center: [ex, gx],
-    bounds: [ex / DEG - w, ex / DEG + w, gy / DEG + 25 - h, gy / DEG + 25 + h] };
+    bounds: [patternCenter / DEG - w, patternCenter / DEG + w, gy / DEG + 25 - h, gy / DEG + 25 + h] };
 }

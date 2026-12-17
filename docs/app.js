@@ -1,5 +1,5 @@
-import { defaults, profiles, filters, slits, limits, simulate, centerDisperser, clamp, wavelengthAt, lineAcrossOrder } from './model.js?v=2';
-import { readFitsHeader, headerSettings } from './fits.js?v=2';
+import { defaults, profiles, filters, slits, limits, simulate, centerDisperser, clamp, wavelengthAt, lineAcrossOrder } from './model.js?v=4';
+import { readFitsHeader, headerSettings } from './fits.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('plot'), ctx = canvas.getContext('2d');
@@ -29,6 +29,8 @@ function readURL() {
     const value = Number(q.get(key));
     if (q.has(key) && value >= limits[key][0] && value <= limits[key][1]) settings[key] = Math.round(value * 100) / 100;
   }
+  const pattern = Number(q.get('patternEch'));
+  if (pattern >= limits.ech[0] && pattern <= limits.ech[1]) settings.patternEch = pattern;
   if (q.get('view') === 'detector') settings.view = 'detector';
   for (const key of lineKeys) settings[key] = q.get(key) === '1';
   if (+q.get('contrast') >= .5 && +q.get('contrast') <= 3) settings.contrast = +q.get('contrast');
@@ -42,7 +44,9 @@ function syncControls(activeInput = null) {
   $('sky-contrast').hidden = !settings.eso;
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
   const url = new URL(location.href);
+  url.searchParams.delete('patternEch');
   for (const key of Object.keys(settings)) {
+    if (key === 'patternEch' && settings[key] === settings.ech) continue;
     if (settings[key] === defaults[key]) url.searchParams.delete(key);
     else url.searchParams.set(key, settings[key] === true ? '1' : settings[key]);
   }
@@ -117,6 +121,8 @@ function compute(reset = false) {
   $('band').textContent = `${passband[0].toFixed(3)}\u2013${passband[1].toFixed(3)} \u00b5m`;
   $('order-count').textContent = model.orders.filter((o) => o.coverage).length;
   $('model-warning').hidden = settings.ech >= 50 && settings.ech <= 80 && settings.xd >= 25 && settings.xd <= 50;
+  $('pattern-reference').hidden = settings.patternEch == null || settings.patternEch === settings.ech;
+  if (!$('pattern-reference').hidden) $('pattern-reference').textContent = `Order pattern fixed at ${settings.patternEch.toFixed(2)}\u00b0`;
   $('outline').hidden = settings.view !== 'angle';
   $('full-angles').hidden = $('move-detector').hidden = settings.view !== 'angle';
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
@@ -424,6 +430,7 @@ for (const key of controls) {
     if (limits[key] && (!finite(value) || value < limits[key][0] || value > limits[key][1])) return;
     if (value === settings[key]) return;
     settings[key] = value;
+    if (key === 'ech') delete settings.patternEch;
     if (key === 'filter' || key === 'era') $('status').textContent = '';
     syncControls(key);
     compute(key === 'era' && settings.view === 'detector');
@@ -432,6 +439,7 @@ for (const key of controls) {
     const v = input.valueAsNumber;
     const value = finite(v) ? Math.round(clamp(v, ...limits[key]) * 100) / 100 : settings[key];
     const changed = settings[key] !== value;
+    if (key === 'ech' && changed) delete settings.patternEch;
     settings[key] = value; syncControls();
     if (changed) compute();
   };
@@ -451,6 +459,7 @@ function setMoveDetector(state) {
 }
 
 function setAngles(ech, xd, sync = true) {
+  settings.patternEch ??= settings.ech;
   for (const [key, value] of [['ech', ech], ['xd', xd]]) {
     settings[key] = Math.round(clamp(value, ...limits[key]) * 100) / 100;
   }
@@ -536,7 +545,11 @@ canvas.onpointermove = (event) => {
 canvas.onpointerup = (event) => {
   if (!pointers.delete(event.pointerId)) return;
   if (drag?.box) {
-    if (drag.place && !drag.moved && insidePlot(event.offsetX, event.offsetY)) setAngles(...toData(event.offsetX, event.offsetY));
+    if (drag.place && !drag.moved && insidePlot(event.offsetX, event.offsetY)) {
+      const [x, y] = toData(event.offsetX, event.offsetY);
+      const center = model.center[0] * 180 / Math.PI;
+      setAngles(settings.ech + x - center, y);
+    }
     else syncControls();
   }
   drag = null;
@@ -577,6 +590,7 @@ $('fits').onchange = async ({ target }) => {
     const header = await readFitsHeader(file);
     if (ticket !== fitTicket) return;
     const { settings: next, missing } = headerSettings(header);
+    if (Object.hasOwn(next, 'ech')) delete settings.patternEch;
     Object.assign(settings, next); syncControls(); compute(true);
     const warning = missing.length ? ` Set manually: ${missing.join(', ')}.` : '';
     $('status').textContent = `${file.name}${header['DATE-OBS'] ? ` (${header['DATE-OBS']})` : ''}.${warning}`;

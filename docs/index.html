@@ -7,7 +7,7 @@
   <title>NIRSPEC Echelle Simulator</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='4' fill='%23171b20'/%3E%3Cpath d='M4 7l16 1M4 12l16 1M4 17l16 1' fill='none' stroke='%2395e3ce' stroke-width='2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css?v=3">
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </head>
 <body>
   <header class="masthead">
@@ -28,6 +28,7 @@
         </div>
         <button type="button" id="center">Center cross-disperser</button>
       </form>
+      <p id="pattern-reference" class="detail" style="margin:9px 0" hidden></p>
       <p id="model-warning" class="detail" hidden>Exploratory angles outside the desktop simulator's range. Not verified instrument settings.</p>
       <output id="status" role="status"></output>
       <dl><div><dt>Filter band</dt><dd id="band"></dd></div><div><dt>Visible orders</dt><dd id="order-count"></dd></div></dl>

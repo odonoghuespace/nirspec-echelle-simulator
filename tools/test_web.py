@@ -20,7 +20,7 @@ def compare_model(page):
         for f in desktop.FILTERARR if f.name != 'BLANK'
         for slit, angle, xd in [('0.432x24', 61.2, 33.65), ('0.288x12', 58.92, 34.22), ('42x0.570', 76.31, 37.11)]
     ]
-    models = page.evaluate('async (cases) => { const {simulate} = await import("./model.js?v=2"); return cases.map(simulate); }', cases)
+    models = page.evaluate('async (cases) => { const {simulate} = await import("./model.js?v=4"); return cases.map(simulate); }', cases)
     corners = ('lleft', 'lright', 'uright', 'uleft')
     for case, browser in zip(cases, models, strict=True):
         profile = desktop.INSTRUMENT_PROFILES[case['era']]
@@ -45,12 +45,20 @@ def compare_model(page):
                 assert b['leftlam_um'] - 1e-10 <= a['coverage'][0] <= a['coverage'][1] <= b['rightlam_um'] + 1e-10
     print(f'Desktop/browser parity: {len(cases)} configurations across both NIRSPEC eras.', flush=True)
     assert page.evaluate('''async () => {
-        const {simulate, defaults, wavelengthAt, lineAcrossOrder} = await import('./model.js?v=2');
+        const {simulate, defaults, wavelengthAt, lineAcrossOrder} = await import('./model.js?v=4');
         for (const ech of [1, 24, 48, 81, 89]) for (const xd of [0, 20, 54, 89]) {
           const model = simulate({...defaults, ech, xd});
           if (!model.bounds.every(Number.isFinite) || model.orders.some(o => o.n < 1)) return false;
         }
         const order = simulate(defaults).orders.find(o => o.n === 19);
+        for (const era of ['pre', 'post']) {
+          const base = simulate({...defaults, era});
+          const scan = simulate({...defaults, era, ech: defaults.ech + .6, patternEch: defaults.ech});
+          if (!base.orders.every((o, i) => JSON.stringify(o.angle) === JSON.stringify(scan.orders[i].angle))) return false;
+          const meanX = m => m.detector.reduce((sum, [x]) => sum + x, 0) / 4;
+          if (Math.abs(meanX(scan) - meanX(base) - .6) > .001) return false;
+          if (JSON.stringify(base.orders.map(o => o.coverage)) === JSON.stringify(scan.orders.map(o => o.coverage))) return false;
+        }
         const lambda = (order.left + order.right) / 2;
         return [order.angle, order.pixel].every(vertices => lineAcrossOrder(vertices, lambda).every(([x, y]) =>
           Math.abs(wavelengthAt(vertices, x, y) - lambda) < 1e-10));
@@ -151,7 +159,7 @@ def main():
 
         page.get_by_role('button', name='Reset plot view').click()
         fx, fy = chart.evaluate('''async el => {
-          const { simulate, defaults } = await import('./model.js?v=2');
+          const { simulate, defaults } = await import('./model.js?v=4');
           const m = simulate({...defaults, era: 'pre'});
           const b = [...m.bounds];
           for (const [x, y] of [...m.detector, ...m.orders.flatMap(o => o.angle)]) {
@@ -165,13 +173,17 @@ def main():
         }''')
         page.mouse.click(fx, fy)
         assert angles() == original_angles
+        original_coverage = page.locator('#coverage').inner_text()
         page.mouse.move(fx, fy)
         page.mouse.down()
-        page.mouse.move(fx + 55, fy - 20, steps=5)
+        page.mouse.move(fx + 55, fy, steps=5)
         page.mouse.up()
-        assert angles()[0] > original_angles[0] and angles()[1] > original_angles[1]
-        after_drag = center_readout()
-        assert after_drag.rsplit('\u00b7', 1)[-1].strip() == initial_readout.rsplit('\u00b7', 1)[-1].strip(), (initial_readout, after_drag)
+        assert angles()[0] > original_angles[0] and angles()[1] == original_angles[1]
+        assert center_readout() == initial_readout, 'Horizontal footprint drag moved the orders or axes'
+        assert page.locator('#coverage').inner_text() != original_coverage
+        assert 'patternEch=61.2' in page.url
+        assert page.locator('#pattern-reference').is_visible()
+        page.screenshot(path=args.out / 'desktop-footprint-shift.png')
 
         panned = center_readout()
         page.locator('#xd').fill('33.85')
@@ -194,6 +206,7 @@ def main():
         page.get_by_role('button', name='Move detector footprint').click()
         page.locator('#ech').fill('61.2')
         page.locator('#xd').fill('33.65')
+        assert not page.locator('#pattern-reference').is_visible()
         page.get_by_role('button', name='Reset plot view').click()
         before_lines = state()
         with page.expect_response(lambda response: 'spectral-lines.json' in response.url) as data:
