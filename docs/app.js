@@ -18,7 +18,7 @@ let settings = { ...defaults }, model, width, height, frame, home, bounds;
 let highlighted = null, selected = null, drag = null, fitTicket = 0;
 let viewFixed = false, moveDetector = false, lines, lineRequest, overlayByOrder = new Map();
 let footprintHovered = false;
-let outside = false, custom = null, doppler = 1, dopplerTicket = 0;
+let outside = true, custom = null, doppler = 1, dopplerTicket = 0;
 const lineKeys = ['h3', 'eso', 'arc'];
 const pointers = new Map();
 const fullAngles = [0, 90, 0, 90];
@@ -136,7 +136,10 @@ function compute(reset = false) {
   $('pattern-reference').hidden = settings.patternEch == null || settings.patternEch === settings.ech;
   if (!$('pattern-reference').hidden) $('pattern-reference').textContent = `Order pattern fixed at ${settings.patternEch.toFixed(2)}\u00b0`;
   $('outline').hidden = settings.view !== 'angle';
-  $('full-angles').hidden = $('move-detector').hidden = settings.view !== 'angle';
+  $('move-detector').hidden = settings.view !== 'angle';
+  const fit = settings.view === 'angle' ? 'Full angle range' : 'Fit all projected orders';
+  $('full-angles').title = fit;
+  $('full-angles').setAttribute('aria-label', fit);
   $('fit-chip').hidden = $('outside-toggle').hidden = settings.view !== 'detector';
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
   home = settings.view === 'detector' ? [0, profile.pixels, 0, profile.pixels] : [...model.bounds];
@@ -574,13 +577,19 @@ for (const btn of viewButtons) btn.onclick = () => {
   settings.view = btn.dataset.view; syncControls(); compute(true);
 };
 $('center').onclick = () => { settings.xd = centerDisperser(settings.filter); syncControls(); compute(); };
-$('full-angles').onclick = () => { bounds = [...fullAngles]; viewFixed = true; highlight(null); };
+$('full-angles').onclick = () => {
+  if (settings.view === 'detector') {
+    outside = $('outside').checked = true;
+    cacheOverlays();
+    bounds = projectedBounds();
+  } else bounds = [...fullAngles];
+  viewFixed = true; highlight(null);
+};
 $('fit-chip').onclick = resetBounds;
 $('outside').onchange = () => {
   outside = $('outside').checked;
   cacheOverlays();
-  if (outside) { bounds = projectedBounds(); viewFixed = true; highlight(null); }
-  else resetBounds();
+  highlight(null);
 };
 $('move-detector').onclick = () => setMoveDetector(!moveDetector);
 $('zoom-in').onclick = () => zoom(.7);

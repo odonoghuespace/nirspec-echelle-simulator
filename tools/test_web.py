@@ -106,6 +106,8 @@ def check_doppler_and_import(page, out):
 
     page.get_by_role('button', name='Detector', exact=True).click()
     assert page.get_by_role('button', name='Fit full chip').is_visible()
+    assert page.locator('#outside').is_checked()
+    coverage = page.locator('#coverage').inner_text()
     home = raster()
     page.get_by_role('button', name='Zoom out').click()
     zoomed = raster()
@@ -113,10 +115,12 @@ def check_doppler_and_import(page, out):
     chart.focus()
     page.keyboard.press('ArrowLeft')
     assert raster() != zoomed
-    page.locator('#outside').check()
+    page.get_by_role('button', name='Fit all projected orders').click()
     assert image_has_orders(page)
+    all_orders = raster()
     page.screenshot(path=out / 'off-chip.png')
     page.locator('#outside').uncheck()
+    assert raster() != all_orders and page.locator('#coverage').inner_text() == coverage
     page.get_by_role('button', name='Fit full chip').click()
 
     page.get_by_role('button', name='Angle', exact=True).click()

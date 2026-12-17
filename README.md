@@ -26,9 +26,10 @@ desktop app, not a measured Maunakea sky. See the [ESO SkyCalc references](https
 `python tools/export_web_lines.py` regenerates the overlay asset from the
 desktop package's lists and SkyCalc data.
 
-In **Detector**, use **Fit full chip** to restore the whole square detector.
-**Off-chip orders** reveals projected orders outside the chip as you zoom out
-or pan; the coverage table still reports on-chip wavelengths only.
+In **Detector**, drag and zoom beyond the yellow detector outline to see the
+surrounding orders. **Fit all projected orders** frames that entire pattern;
+**Fit full chip** returns to the chip. Turn off **Off-chip orders** to clip the
+plot to the chip. The coverage table always reports on-chip wavelengths only.
 
 **Load spectrum** reads a local CSV, TSV, or whitespace-delimited text file.
 For example, `3.9530` is one line, `3.9530,1.0` is a weighted line, and a sampled
