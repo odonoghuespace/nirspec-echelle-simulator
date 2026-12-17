@@ -20,7 +20,7 @@ def compare_model(page):
         for f in desktop.FILTERARR if f.name != 'BLANK'
         for slit, angle, xd in [('0.432x24', 61.2, 33.65), ('0.288x12', 58.92, 34.22), ('42x0.570', 76.31, 37.11)]
     ]
-    models = page.evaluate('async (cases) => { const {simulate} = await import("./model.js?v=4"); return cases.map(simulate); }', cases)
+    models = page.evaluate('async (cases) => { const {simulate} = await import("./model.js?v=7"); return cases.map(simulate); }', cases)
     corners = ('lleft', 'lright', 'uright', 'uleft')
     for case, browser in zip(cases, models, strict=True):
         profile = desktop.INSTRUMENT_PROFILES[case['era']]
@@ -45,7 +45,7 @@ def compare_model(page):
                 assert b['leftlam_um'] - 1e-10 <= a['coverage'][0] <= a['coverage'][1] <= b['rightlam_um'] + 1e-10
     print(f'Desktop/browser parity: {len(cases)} configurations across both NIRSPEC eras.', flush=True)
     assert page.evaluate('''async () => {
-        const {simulate, defaults, wavelengthAt, lineAcrossOrder} = await import('./model.js?v=4');
+        const {simulate, defaults, wavelengthAt, lineAcrossOrder, pointingAtPixel} = await import('./model.js?v=7');
         for (const ech of [1, 24, 48, 81, 89]) for (const xd of [0, 20, 54, 89]) {
           const model = simulate({...defaults, ech, xd});
           if (!model.bounds.every(Number.isFinite) || model.orders.some(o => o.n < 1)) return false;
@@ -58,6 +58,12 @@ def compare_model(page):
           const meanX = m => m.detector.reduce((sum, [x]) => sum + x, 0) / 4;
           if (Math.abs(meanX(scan) - meanX(base) - .6) > .001) return false;
           if (JSON.stringify(base.orders.map(o => o.coverage)) === JSON.stringify(scan.orders.map(o => o.coverage))) return false;
+          const half = base.profile.pixels / 2;
+          const [ech, xd] = pointingAtPixel(base, half + 350, half - 120);
+          const moved = simulate({...defaults, era, ech, xd, patternEch: defaults.ech, refEch: defaults.ech, refXd: defaults.xd});
+          if (Math.abs(moved.origin[0] - 350) > 1e-7 || Math.abs(moved.origin[1] + 120) > 1e-7) return false;
+          if (!base.orders.every((o, i) => JSON.stringify(o.pixel) === JSON.stringify(moved.orders[i].pixel))) return false;
+          if (JSON.stringify(base.orders.map(o => o.coverage)) === JSON.stringify(moved.orders.map(o => o.coverage))) return false;
         }
         const lambda = (order.left + order.right) / 2;
         return [order.angle, order.pixel].every(vertices => lineAcrossOrder(vertices, lambda).every(([x, y]) =>
@@ -121,6 +127,29 @@ def check_doppler_and_import(page, out):
     page.screenshot(path=out / 'off-chip.png')
     page.locator('#outside').uncheck()
     assert raster() != all_orders and page.locator('#coverage').inner_text() == coverage
+    page.locator('#outside').check()
+    chart.scroll_into_view_if_needed()
+    x, y = chart.evaluate('''async el => {
+      const {simulate, defaults} = await import('./model.js?v=7');
+      const model = simulate(defaults), n = model.profile.pixels;
+      const points = model.orders.flatMap(o => o.pixel);
+      const min = [0, 1].map(i => Math.min(0, ...points.map(p => p[i])));
+      const max = [0, 1].map(i => Math.max(n, ...points.map(p => p[i])));
+      const span = 1.06 * Math.max(max[0] - min[0], max[1] - min[1]);
+      const [x, y] = min.map((v, i) => (n / 2 - (v + max[i]) / 2) / span);
+      const rect = el.getBoundingClientRect(), size = Math.min(rect.width - 77, rect.height - 66);
+      return [rect.left + 57 + (rect.width - 77) / 2 + x * size,
+              rect.top + 16 + (rect.height - 66) / 2 - y * size];
+    }''')
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 51, y + 22, steps=6)
+    page.mouse.up()
+    assert chart.evaluate("() => new URLSearchParams(location.search).get('refEch')") == '61.2'
+    assert page.locator('#coverage').inner_text() != coverage
+    page.screenshot(path=out / 'detector-dragged.png')
+    page.locator('#ech').fill('61.2')
+    page.locator('#xd').fill('33.65')
     page.get_by_role('button', name='Fit full chip').click()
 
     page.get_by_role('button', name='Angle', exact=True).click()
@@ -243,7 +272,7 @@ def main():
 
         page.get_by_role('button', name='Reset plot view').click()
         fx, fy = chart.evaluate('''async el => {
-          const { simulate, defaults } = await import('./model.js?v=4');
+          const { simulate, defaults } = await import('./model.js?v=7');
           const m = simulate({...defaults, era: 'pre'});
           const b = [...m.bounds];
           for (const [x, y] of [...m.detector, ...m.orders.flatMap(o => o.angle)]) {

@@ -61,9 +61,9 @@ const toAngle = ([x, y]) => [x / DEG, (y + HALF) / DEG];
 const lerp = (a, b, t) => a.map((x, i) => x + t * (b[i] - x));
 const cross = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
 
-function clipToDetector(points, size) {
+function clipToDetector(points, size, [x, y]) {
   // Carry the wavelength on each vertex while clipping all four detector edges.
-  for (const [axis, bound, sign] of [[0, 0, 1], [0, size, -1], [1, 0, 1], [1, size, -1]]) {
+  for (const [axis, bound, sign] of [[0, x, 1], [0, x + size, -1], [1, y, 1], [1, y + size, -1]]) {
     const input = points;
     points = [];
     for (let i = 0; i < input.length; i++) {
@@ -74,6 +74,13 @@ function clipToDetector(points, size) {
     }
   }
   return points.length >= 3 && points.some((p) => Math.abs(cross(points[0], points[1], p)) > 1e-8) ? points : [];
+}
+
+export function pointingAtPixel({ profile, pixelCenter, patternCenter, patternEch }, x, y) {
+  const u = x - profile.pixels / 2, v = y - profile.pixels / 2;
+  const ex = pixelCenter[0] + Math.atan((u * COS - v * SIN) * profile.pitch / AVG_X) / 2;
+  const gx = pixelCenter[1] + Math.atan((u * SIN + v * COS) * profile.pitch / AVG_Y) / 2;
+  return [patternEch + (ex - patternCenter) / DEG, gx / DEG + 25];
 }
 
 export function wavelengthAt(points, x, y) {
@@ -94,7 +101,7 @@ export function lineAcrossOrder(points, wavelength) {
   return [lerp(a, b, t), lerp(a, c, t), lerp(d, c, t)];
 }
 
-export function simulate({ era, filter, slit, ech, xd, patternEch = ech }) {
+export function simulate({ era, filter, slit, ech, xd, patternEch = ech, refEch = ech, refXd = xd }) {
   const profile = profiles[era];
   const [lo, hi, m, aspect] = filters[filter];
   const halfSlit = slits[slit][0] / (2 * profile.spatial);
@@ -114,6 +121,9 @@ export function simulate({ era, filter, slit, ech, xd, patternEch = ech }) {
   // Scanning the footprint offsets the detector projection, not the order geometry.
   const ex = patternCenter + (ech - patternEch) * DEG;
   const gx = (xd - 25) * DEG;
+  // Detector view can keep its projection anchored while the chip scans across it.
+  const pixelCenter = [patternCenter + (refEch - patternEch) * DEG, (refXd - 25) * DEG];
+  const origin = toPixel(profile, ...pixelCenter, ex, gx).map((value) => value - profile.pixels / 2);
   const gy0 = gAngle(lo), gy1 = gAngle(hi), gy = (gy0 + gy1) / 2;
   const h = (gy1 - gy0) * .75 * Math.max(1, aspect) / DEG;
   const w = Number.isFinite(ex0 + ex1) ? (ex1 - ex0) * .75 / Math.min(1, aspect) / DEG : 1;
@@ -133,12 +143,12 @@ export function simulate({ era, filter, slit, ech, xd, patternEch = ech }) {
       [...corner(profile.pitch, e, g, 0, y, 465, 406), lam]);
     const angle = vertices.map(([x, y, lam]) => [...toAngle([x, y]), lam]);
     // The inverse projection is local. Reject the far side of its tangent singularity.
-    const projects = vertices.every(([x, y]) => Math.max(Math.abs(x - ex), Math.abs(y - gx)) < Math.PI / 4);
-    const pixel = projects ? vertices.map(([x, y, lam]) => [...toPixel(profile, ex, gx, x, y), lam]) : [];
-    const visible = pixel.length ? clipToDetector(pixel, profile.pixels) : [];
+    const projects = vertices.every(([x, y]) => Math.max(Math.abs(x - pixelCenter[0]), Math.abs(y - pixelCenter[1])) < Math.PI / 4);
+    const pixel = projects ? vertices.map(([x, y, lam]) => [...toPixel(profile, ...pixelCenter, x, y), lam]) : [];
+    const visible = pixel.length ? clipToDetector(pixel, profile.pixels, origin) : [];
     const wave = visible.map((p) => p[2]);
     orders.push({ n, left, right, angle, pixel, visible, coverage: wave.length ? [Math.min(...wave), Math.max(...wave)] : null });
   }
-  return { profile, orders, blaze, detector, passband: [lo, hi], center: [ex, gx],
+  return { profile, orders, blaze, detector, passband: [lo, hi], center: [ex, gx], origin, pixelCenter, patternCenter, patternEch,
     bounds: [patternCenter / DEG - w, patternCenter / DEG + w, gy / DEG + 25 - h, gy / DEG + 25 + h] };
 }

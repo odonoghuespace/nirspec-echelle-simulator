@@ -1,5 +1,5 @@
-import { defaults, profiles, filters, slits, limits, simulate, centerDisperser, clamp, wavelengthAt, lineAcrossOrder } from './model.js?v=4';
-import { readFitsHeader, headerSettings } from './fits.js?v=4';
+import { defaults, profiles, filters, slits, limits, simulate, centerDisperser, clamp, wavelengthAt, lineAcrossOrder, pointingAtPixel } from './model.js?v=7';
+import { readFitsHeader, headerSettings } from './fits.js?v=7';
 import { parseSpectrum } from './spectrum.js?v=1';
 import { planets, firstDate, lastDate, dayIndex, rangeRate, dopplerFactor } from './doppler.js?v=1';
 
@@ -34,6 +34,11 @@ function readURL() {
   }
   const pattern = Number(q.get('patternEch'));
   if (pattern >= limits.ech[0] && pattern <= limits.ech[1]) settings.patternEch = pattern;
+  const e0 = Number(q.get('refEch')), x0 = Number(q.get('refXd'));
+  if (q.has('refEch') && q.has('refXd') && e0 >= limits.ech[0] && e0 <= limits.ech[1] && x0 >= limits.xd[0] && x0 <= limits.xd[1] &&
+      Math.abs(e0 - settings.ech) <= 40 && Math.abs(x0 - settings.xd) <= 40) {
+    settings.refEch = e0; settings.refXd = x0;
+  }
   if (q.get('view') === 'detector') settings.view = 'detector';
   for (const key of lineKeys) settings[key] = q.get(key) === '1';
   if (+q.get('contrast') >= .5 && +q.get('contrast') <= 3) settings.contrast = +q.get('contrast');
@@ -52,7 +57,7 @@ function syncControls(activeInput = null) {
   $('sky-contrast').hidden = !settings.eso;
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
   const url = new URL(location.href);
-  url.searchParams.delete('patternEch');
+  for (const key of ['patternEch', 'refEch', 'refXd']) url.searchParams.delete(key);
   for (const key of Object.keys(settings)) {
     if (key === 'patternEch' && settings[key] === settings.ech) continue;
     if (settings[key] === defaults[key]) url.searchParams.delete(key);
@@ -135,14 +140,14 @@ function compute(reset = false) {
   $('model-warning').hidden = settings.ech >= 50 && settings.ech <= 80 && settings.xd >= 25 && settings.xd <= 50;
   $('pattern-reference').hidden = settings.patternEch == null || settings.patternEch === settings.ech;
   if (!$('pattern-reference').hidden) $('pattern-reference').textContent = `Order pattern fixed at ${settings.patternEch.toFixed(2)}\u00b0`;
-  $('outline').hidden = settings.view !== 'angle';
+  $('outline').textContent = settings.view === 'angle' ? 'Detector footprint' : 'Detector boundary';
   $('move-detector').hidden = settings.view !== 'angle';
   const fit = settings.view === 'angle' ? 'Full angle range' : 'Fit all projected orders';
   $('full-angles').title = fit;
   $('full-angles').setAttribute('aria-label', fit);
   $('fit-chip').hidden = $('outside-toggle').hidden = settings.view !== 'detector';
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
-  home = settings.view === 'detector' ? [0, profile.pixels, 0, profile.pixels] : [...model.bounds];
+  home = settings.view === 'detector' ? model.origin.flatMap((v) => [v, v + profile.pixels]) : [...model.bounds];
   if (settings.view === 'angle') {
     for (const [x, y] of [...detector, ...model.orders.flatMap((o) => o.angle)]) {
       home[0] = Math.min(home[0], x - .12); home[1] = Math.max(home[1], x + .12);
@@ -244,6 +249,12 @@ function polygon(c, points) {
   c.closePath();
 }
 
+function footprint() {
+  if (settings.view === 'angle') return model.detector;
+  const [x, y] = model.origin, p = model.profile.pixels;
+  return [[x, y], [x + p, y], [x + p, y + p], [x, y + p]];
+}
+
 const styles = { h3: '#ffa9ed', arc: '#ffe09b', eso: '#89e4fa', custom: '#bcf88a' };
 
 function strengthOf(key, flux) {
@@ -342,7 +353,7 @@ function draw(c = ctx, backing = canvas) {
   const xTicks = ticks(bounds[0], bounds[1], w / 58);
   const yTicks = ticks(bounds[2], bounds[3], h / 43);
   // Keep the familiar detector edge labels prominent at full view.
-  if (detectorView && bounds.every((v, i) => v === home[i])) {
+  if (detectorView && model.origin.every((v) => v === 0) && bounds.every((v, i) => v === home[i])) {
     for (const values of [xTicks, yTicks]) {
       values.length = 0;
       const divisions = w < 400 ? 4 : 8;
@@ -365,8 +376,7 @@ function draw(c = ctx, backing = canvas) {
   c.save();
   c.beginPath(); c.rect(left, top, w, h); c.clip();
   if (detectorView) {
-    const p = model.profile.pixels;
-    polygon(c, [[0, 0], [p, 0], [p, p], [0, p]]);
+    polygon(c, footprint());
     if (!outside) c.clip();
   }
   const labels = [];
@@ -391,9 +401,8 @@ function draw(c = ctx, backing = canvas) {
     placed.push(tag);
   }
   if (!detectorView || outside || bounds.some((v, i) => v !== home[i])) {
-    const p = model.profile.pixels;
-    polygon(c, detectorView ? [[0, 0], [p, 0], [p, p], [0, p]] : model.detector);
-    const active = !detectorView && c === ctx && (footprintHovered || drag?.box);
+    polygon(c, footprint());
+    const active = c === ctx && (footprintHovered || drag?.box);
     if (active) { c.fillStyle = '#f3cf7c18'; c.fill(); }
     c.strokeStyle = active ? '#ffe5a9' : '#f3cf7c'; c.lineWidth = active ? 2.2 : 1.7; c.stroke();
   }
@@ -418,7 +427,7 @@ function zoom(factor, x, y) {
 
 function projectedBounds() {
   const n = model.profile.pixels;
-  const min = [0, 0], max = [n, n];
+  const min = [...model.origin], max = min.map((v) => v + n);
   for (const o of model.orders) for (const p of o.pixel) for (let i = 0; i < 2; i++) {
     min[i] = Math.min(min[i], p[i]); max[i] = Math.max(max[i], p[i]);
   }
@@ -440,10 +449,11 @@ function inspect(event) {
     $('cursor').textContent = '\u2014'; highlight(null); return;
   }
   const [a, b] = toData(x, y), detector = settings.view === 'detector';
+  const [dx, dy] = model.origin;
   const places = detector ? 1 : 3, suffix = detector ? ' px' : '\u00b0';
   const pos = `${a.toFixed(places)}${suffix}, ${b.toFixed(places)}${suffix}`;
   for (const o of model.orders) {
-    if (detector && (outside ? !o.pixel.length : (!o.coverage || a < 0 || b < 0 || a > model.profile.pixels || b > model.profile.pixels))) continue;
+    if (detector && (outside ? !o.pixel.length : (!o.coverage || a < dx || b < dy || a > dx + model.profile.pixels || b > dy + model.profile.pixels))) continue;
     const wavelength = wavelengthAt(detector ? o.pixel : o.angle, a, b);
     if (wavelength != null) {
       $('cursor').textContent = `${closestLine(o, detector, x, y, wavelength)}Order ${o.n}  \u00b7  ${wavelength.toFixed(5)} \u00b5m  \u00b7  ${pos}`;
@@ -472,6 +482,7 @@ for (const key of controls) {
     if (value === settings[key]) return;
     settings[key] = value;
     if (key === 'ech') delete settings.patternEch;
+    if (key === 'ech' || key === 'xd') clearPixelReference();
     if (key === 'filter' || key === 'era') $('status').textContent = '';
     syncControls(key);
     compute(key === 'era' && settings.view === 'detector');
@@ -480,7 +491,10 @@ for (const key of controls) {
     const v = input.valueAsNumber;
     const value = finite(v) ? Math.round(clamp(v, ...limits[key]) * 100) / 100 : settings[key];
     const changed = settings[key] !== value;
-    if (key === 'ech' && changed) delete settings.patternEch;
+    if (changed) {
+      if (key === 'ech') delete settings.patternEch;
+      clearPixelReference();
+    }
     settings[key] = value; syncControls();
     if (changed) compute();
   };
@@ -560,10 +574,18 @@ function setMoveDetector(state) {
   $('move-detector').setAttribute('aria-pressed', state);
 }
 
+function clearPixelReference() {
+  delete settings.refEch;
+  delete settings.refXd;
+}
+
 function setAngles(ech, xd, sync = true) {
   settings.patternEch ??= settings.ech;
+  if (settings.view === 'angle') clearPixelReference();
   for (const [key, value] of [['ech', ech], ['xd', xd]]) {
-    settings[key] = Math.round(clamp(value, ...limits[key]) * 100) / 100;
+    const ref = key === 'ech' ? settings.refEch : settings.refXd;
+    const [lo, hi] = limits[key];
+    settings[key] = Math.round(clamp(value, Math.max(lo, (ref ?? -Infinity) - 40), Math.min(hi, (ref ?? Infinity) + 40)) * 100) / 100;
   }
   if (sync) syncControls();
   else for (const key of ['ech', 'xd']) $(key).value = settings[key];
@@ -576,7 +598,7 @@ for (const btn of viewButtons) btn.onclick = () => {
   footprintHovered = false;
   settings.view = btn.dataset.view; syncControls(); compute(true);
 };
-$('center').onclick = () => { settings.xd = centerDisperser(settings.filter); syncControls(); compute(); };
+$('center').onclick = () => { clearPixelReference(); settings.xd = centerDisperser(settings.filter); syncControls(); compute(); };
 $('full-angles').onclick = () => {
   if (settings.view === 'detector') {
     outside = $('outside').checked = true;
@@ -613,8 +635,8 @@ function insidePlot(x, y) {
 }
 
 function overFootprint(x, y) {
-  if (settings.view !== 'angle' || !frame || !insidePlot(x, y)) return false;
-  const corners = model.detector.map(toScreen);
+  if (!frame || !insidePlot(x, y)) return false;
+  const corners = footprint().map(toScreen);
   if (!corners.every((p) => p.every(Number.isFinite))) return false;
   const edges = corners.map((a, i) => [a, corners[(i + 1) % corners.length]]);
   const signs = edges.map(([a, b]) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]));
@@ -634,7 +656,8 @@ canvas.onpointerdown = (event) => {
   footprintHovered = overFootprint(pos.x, pos.y);
   const place = moveDetector && insidePlot(pos.x, pos.y);
   drag = { start: pos, last: pos, ech: settings.ech, xd: settings.xd,
-    box: place || footprintHovered, place: place && !footprintHovered, moved: false };
+    box: !event.shiftKey && (place || footprintHovered), place: place && !footprintHovered,
+    origin: model.origin, moved: false };
   draw();
 };
 canvas.onpointermove = (event) => {
@@ -652,7 +675,12 @@ canvas.onpointermove = (event) => {
     if (Math.hypot(pos.x - drag.start.x, pos.y - drag.start.y) > 3) drag.moved = true;
     if (drag.box && drag.moved) {
       const start = toData(drag.start.x, drag.start.y), point = toData(pos.x, pos.y);
-      setAngles(drag.ech + point[0] - start[0], drag.xd + point[1] - start[1], false);
+      const dx = point[0] - start[0], dy = point[1] - start[1];
+      if (settings.view === 'detector') {
+        settings.refEch ??= drag.ech; settings.refXd ??= drag.xd;
+        const half = model.profile.pixels / 2;
+        setAngles(...pointingAtPixel(model, drag.origin[0] + half + dx, drag.origin[1] + half + dy), false);
+      } else setAngles(drag.ech + dx, drag.xd + dy, false);
     } else if (!drag.box && drag.moved) pan(pos.x - drag.last.x, pos.y - drag.last.y);
     drag.last = pos;
   }
@@ -709,6 +737,7 @@ $('fits').onchange = async ({ target }) => {
     const time = /\d\d:\d\d/.exec(header['DATE-OBS']?.slice(10) || '')?.[0] || /\d\d:\d\d/.exec(header.UTSTART || '')?.[0];
     if (finite(dayIndex(date))) { $('utc-date').value = date; $('utc-time').value = time || '00:00'; }
     if (Object.hasOwn(next, 'ech')) delete settings.patternEch;
+    clearPixelReference();
     Object.assign(settings, next); syncControls(); compute(true); updateDoppler();
     const warning = missing.length ? ` Set manually: ${missing.join(', ')}.` : '';
     $('status').textContent = `${file.name}${header['DATE-OBS'] ? ` (${header['DATE-OBS']})` : ''}.${warning}`;

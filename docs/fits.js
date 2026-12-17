@@ -1,4 +1,4 @@
-import { filters, slits, limits } from './model.js?v=4';
+import { filters, slits, limits } from './model.js?v=7';
 
 function valueOf(card) {
   const text = card.slice(10).trimStart();

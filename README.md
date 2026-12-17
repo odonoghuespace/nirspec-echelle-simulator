@@ -30,6 +30,8 @@ In **Detector**, drag and zoom beyond the yellow detector outline to see the
 surrounding orders. **Fit all projected orders** frames that entire pattern;
 **Fit full chip** returns to the chip. Turn off **Off-chip orders** to clip the
 plot to the chip. The coverage table always reports on-chip wavelengths only.
+Grab the yellow outline (or inside it) to move the detector over the fixed
+pattern. Grab outside it or hold Shift while dragging to pan the whole plot.
 
 **Load spectrum** reads a local CSV, TSV, or whitespace-delimited text file.
 For example, `3.9530` is one line, `3.9530,1.0` is a weighted line, and a sampled
