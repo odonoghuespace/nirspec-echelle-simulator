@@ -1,5 +1,7 @@
 import { defaults, profiles, filters, slits, limits, simulate, centerDisperser, clamp, wavelengthAt, lineAcrossOrder } from './model.js?v=4';
 import { readFitsHeader, headerSettings } from './fits.js?v=4';
+import { parseSpectrum } from './spectrum.js?v=1';
+import { planets, firstDate, lastDate, dayIndex, rangeRate, dopplerFactor } from './doppler.js?v=1';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('plot'), ctx = canvas.getContext('2d');
@@ -16,6 +18,7 @@ let settings = { ...defaults }, model, width, height, frame, home, bounds;
 let highlighted = null, selected = null, drag = null, fitTicket = 0;
 let viewFixed = false, moveDetector = false, lines, lineRequest, overlayByOrder = new Map();
 let footprintHovered = false;
+let outside = false, custom = null, doppler = 1, dopplerTicket = 0;
 const lineKeys = ['h3', 'eso', 'arc'];
 const pointers = new Map();
 const fullAngles = [0, 90, 0, 90];
@@ -34,6 +37,11 @@ function readURL() {
   if (q.get('view') === 'detector') settings.view = 'detector';
   for (const key of lineKeys) settings[key] = q.get(key) === '1';
   if (+q.get('contrast') >= .5 && +q.get('contrast') <= 3) settings.contrast = +q.get('contrast');
+  if (Object.hasOwn(planets, q.get('planet'))) $('planet').value = q.get('planet');
+  if (finite(dayIndex(q.get('date'), q.get('utc') || '00:00'))) {
+    $('utc-date').value = q.get('date');
+    $('utc-time').value = q.get('utc') || '00:00';
+  }
 }
 
 function syncControls(activeInput = null) {
@@ -49,6 +57,10 @@ function syncControls(activeInput = null) {
     if (key === 'patternEch' && settings[key] === settings.ech) continue;
     if (settings[key] === defaults[key]) url.searchParams.delete(key);
     else url.searchParams.set(key, settings[key] === true ? '1' : settings[key]);
+  }
+  const target = $('planet').value;
+  for (const [key, value] of [['planet', target], ['date', $('utc-date').value], ['utc', $('utc-time').value]]) {
+    if (target && value) url.searchParams.set(key, value); else url.searchParams.delete(key);
   }
   history.replaceState(null, '', url);
 }
@@ -125,6 +137,7 @@ function compute(reset = false) {
   if (!$('pattern-reference').hidden) $('pattern-reference').textContent = `Order pattern fixed at ${settings.patternEch.toFixed(2)}\u00b0`;
   $('outline').hidden = settings.view !== 'angle';
   $('full-angles').hidden = $('move-detector').hidden = settings.view !== 'angle';
+  $('fit-chip').hidden = $('outside-toggle').hidden = settings.view !== 'detector';
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
   home = settings.view === 'detector' ? [0, profile.pixels, 0, profile.pixels] : [...model.bounds];
   if (settings.view === 'angle') {
@@ -180,18 +193,21 @@ function lineSlice(list, min, max) {
 
 function cacheOverlays() {
   overlayByOrder.clear();
-  if (!lines || !lineKeys.some((key) => settings[key])) return;
   const detector = settings.view === 'detector';
+  if (!(custom?.shown || (lines && lineKeys.some((key) => settings[key])))) return;
   for (const o of model.orders) {
-    if (detector && !o.coverage) continue;
-    const [min, max] = detector ? o.coverage : [o.left, o.right];
+    if (detector && !(outside ? o.pixel.length : o.coverage)) continue;
+    const [min, max] = detector && !outside ? o.coverage : [o.left, o.right];
     const result = {};
-    if (settings.h3) result.h3 = lineSlice(lines.h3, min, max).map(([w, s]) => [w, s, 'H\u2083\u207a']);
-    if (settings.arc) {
+    const shifted = (points, factor, title, scale = 1) => lineSlice(points, min / factor, max / factor)
+      .map(([w, s]) => [w * factor, s / scale, title, s]);
+    if (lines && settings.h3) result.h3 = shifted(lines.h3, doppler, 'H\u2083\u207a');
+    if (custom?.shown) result.custom = shifted(custom.points, custom.rest ? doppler : 1, custom.kind === 'spectrum' ? 'Imported spectrum' : 'Imported line', custom.max);
+    if (lines && settings.arc) {
       result.arc = Object.entries(lines.arc).flatMap(([name, list]) =>
         list.filter(([w]) => w >= min && w <= max).map(([w, s]) => [w, s, name]));
     }
-    if (settings.eso) {
+    if (lines && settings.eso) {
       const sky = lineSlice(lines.eso, min, max);
       const peak = sky.reduce((top, [, s]) => Math.max(top, s), 0);
       if (peak > 0) result.eso = sky.map(([w, s]) => [w, s / peak, 'ESO SkyCalc']);
@@ -225,20 +241,21 @@ function polygon(c, points) {
   c.closePath();
 }
 
-const styles = { h3: '#ffa9ed', arc: '#ffe09b', eso: '#89e4fa' };
+const styles = { h3: '#ffa9ed', arc: '#ffe09b', eso: '#89e4fa', custom: '#bcf88a' };
 
 function strengthOf(key, flux) {
-  return key === 'eso' ? flux ** (1 / settings.contrast) : Math.sqrt(flux);
+  return key === 'eso' ? flux ** (1 / settings.contrast) : Math.sqrt(Math.abs(flux));
 }
 
 function drawOverlay(c, order, detector) {
   const linesOfOrder = overlayByOrder.get(order.n);
   if (!linesOfOrder) return;
   const points = detector ? order.pixel : order.angle;
-  for (const key of ['eso', 'arc', 'h3']) {
+  for (const key of ['eso', 'custom', 'arc', 'h3']) {
     c.strokeStyle = styles[key];
     let segments = linesOfOrder[key] || [];
-    if (key === 'eso' && segments.length > 1) {
+    const spectrum = key === 'custom' && custom?.kind === 'spectrum';
+    if ((key === 'eso' || spectrum) && segments.length > 1) {
       // At overview zoom, show the brightest line per screen bin rather than
       // painting a solid band. Zoom resolves the individual peaks again.
       const [a, b] = toScreen(points[0]), [x, y] = toScreen(points[1]);
@@ -246,17 +263,18 @@ function drawOverlay(c, order, detector) {
       const bins = new Map();
       for (const line of segments) {
         const bin = Math.floor((line[0] - order.left) * pixelsPerUm / 1.6);
-        if (!bins.has(bin) || bins.get(bin)[1] < line[1]) bins.set(bin, line);
+        if (!bins.has(bin) || Math.abs(bins.get(bin)[1]) < Math.abs(line[1])) bins.set(bin, line);
       }
       segments = bins.values();
     }
     for (const [w, flux] of segments) {
       const strength = strengthOf(key, flux);
-      if (key === 'eso' && strength < .045) continue;
+      if ((key === 'eso' || spectrum) && strength < .045) continue;
       const p = lineAcrossOrder(points, w).map(toScreen);
       if (p.every(([x]) => x < frame.left) || p.every(([x]) => x > frame.left + frame.w) ||
           p.every(([, y]) => y < frame.top) || p.every(([, y]) => y > frame.bottom)) continue;
       c.globalAlpha = key === 'eso' ? .13 + .67 * strength : .36 + .64 * strength;
+      if (spectrum) c.strokeStyle = flux < 0 ? '#a8b7ff' : styles[key];
       c.lineWidth = key === 'eso' ? .65 + .9 * strength : .9 + .8 * strength;
       c.beginPath(); c.moveTo(...p[0]); c.lineTo(...p[1]); c.lineTo(...p[2]); c.stroke();
     }
@@ -280,12 +298,16 @@ function closestLine(order, detector, x, y, wave) {
     const w0 = wavelengthAt(points, ...toData(x + 5, y));
     const w1 = wavelengthAt(points, ...toData(x, y + 5));
     const span = Math.abs((w0 ?? wave) - wave) + Math.abs((w1 ?? wave) - wave);
-    const candidates = key === 'eso' && span > 0 ? lineSlice(entries, wave - span * 2, wave + span * 2) : entries;
-    for (const [w, s, name] of candidates) {
+    const candidates = (key === 'eso' || key === 'custom') && span > 0 ? lineSlice(entries, wave - span * 2, wave + span * 2) : entries;
+    for (const [w, s, name, value] of candidates) {
       if (key === 'eso' && strengthOf(key, s) < .045) continue;
       const [a, b, c] = lineAcrossOrder(points, w).map(toScreen);
       const d = Math.min(distToSegment(x, y, a, b), distToSegment(x, y, b, c));
-      if (d < distance) { distance = d; result = `${name} ${w.toFixed(5)} \u00b5m  \u00b7  `; }
+      if (d < distance) {
+        distance = d;
+        const flux = key === 'custom' && custom.kind === 'spectrum' ? ` (flux ${value.toPrecision(4)})` : '';
+        result = `${name} ${w.toFixed(5)} \u00b5m${flux}  \u00b7  `;
+      }
     }
   }
   return result;
@@ -341,11 +363,12 @@ function draw(c = ctx, backing = canvas) {
   c.beginPath(); c.rect(left, top, w, h); c.clip();
   if (detectorView) {
     const p = model.profile.pixels;
-    polygon(c, [[0, 0], [p, 0], [p, p], [0, p]]); c.clip();
+    polygon(c, [[0, 0], [p, 0], [p, p], [0, p]]);
+    if (!outside) c.clip();
   }
   const labels = [];
   for (const order of model.orders) {
-    const points = detectorView ? order.visible : order.angle;
+    const points = detectorView ? (outside ? order.pixel : order.visible) : order.angle;
     if (!points.length) continue;
     const active = order.n === (highlighted ?? selected), color = orderColor(order);
     polygon(c, points);
@@ -364,9 +387,10 @@ function draw(c = ctx, backing = canvas) {
     c.strokeText(tag.n, tag.x, tag.y); c.fillText(tag.n, tag.x, tag.y);
     placed.push(tag);
   }
-  if (!detectorView) {
-    polygon(c, model.detector);
-    const active = c === ctx && (footprintHovered || drag?.box);
+  if (!detectorView || outside || bounds.some((v, i) => v !== home[i])) {
+    const p = model.profile.pixels;
+    polygon(c, detectorView ? [[0, 0], [p, 0], [p, p], [0, p]] : model.detector);
+    const active = !detectorView && c === ctx && (footprintHovered || drag?.box);
     if (active) { c.fillStyle = '#f3cf7c18'; c.fill(); }
     c.strokeStyle = active ? '#ffe5a9' : '#f3cf7c'; c.lineWidth = active ? 2.2 : 1.7; c.stroke();
   }
@@ -381,11 +405,22 @@ function draw(c = ctx, backing = canvas) {
 function zoom(factor, x, y) {
   const span = bounds[1] - bounds[0];
   const detector = settings.view === 'detector';
-  const m = clamp(span * factor, detector ? 8 : .03, detector ? model.profile.pixels * 6 : 130) / span;
+  const maxSpan = detector ? Math.max(model.profile.pixels * 6, outside ? projectedBounds()[1] - projectedBounds()[0] : 0) : 130;
+  const m = clamp(span * factor, detector ? 8 : .03, maxSpan) / span;
   const pivot = frame && x != null ? toData(x, y) : [ (bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2 ];
   bounds = bounds.map((v, i) => pivot[i >> 1] + (v - pivot[i >> 1]) * m);
   viewFixed = true;
   draw();
+}
+
+function projectedBounds() {
+  const n = model.profile.pixels;
+  const min = [0, 0], max = [n, n];
+  for (const o of model.orders) for (const p of o.pixel) for (let i = 0; i < 2; i++) {
+    min[i] = Math.min(min[i], p[i]); max[i] = Math.max(max[i], p[i]);
+  }
+  const half = Math.max(max[0] - min[0], max[1] - min[1]) * .53;
+  return min.flatMap((a, i) => [(a + max[i]) / 2 - half, (a + max[i]) / 2 + half]);
 }
 
 function pan(dx, dy) {
@@ -405,7 +440,7 @@ function inspect(event) {
   const places = detector ? 1 : 3, suffix = detector ? ' px' : '\u00b0';
   const pos = `${a.toFixed(places)}${suffix}, ${b.toFixed(places)}${suffix}`;
   for (const o of model.orders) {
-    if (detector && (!o.coverage || a < 0 || b < 0 || a > model.profile.pixels || b > model.profile.pixels)) continue;
+    if (detector && (outside ? !o.pixel.length : (!o.coverage || a < 0 || b < 0 || a > model.profile.pixels || b > model.profile.pixels))) continue;
     const wavelength = wavelengthAt(detector ? o.pixel : o.angle, a, b);
     if (wavelength != null) {
       $('cursor').textContent = `${closestLine(o, detector, x, y, wavelength)}Order ${o.n}  \u00b7  ${wavelength.toFixed(5)} \u00b5m  \u00b7  ${pos}`;
@@ -420,7 +455,10 @@ $('settings').onsubmit = (event) => event.preventDefault();
 for (const [id, values] of [['filter', filters], ['slit', slits]]) {
   $(id).replaceChildren(...Object.keys(values).map((value) => new Option(value, value)));
 }
-readURL(); syncControls(); compute(true); refreshOverlays();
+$('planet').append(...Object.entries(planets).map(([id, name]) => new Option(name, id)));
+$('utc-date').min = firstDate; $('utc-date').max = lastDate;
+$('utc-date').value = new Date().toISOString().slice(0, 10);
+readURL(); syncControls(); compute(true); refreshOverlays(); updateDoppler();
 new ResizeObserver(resize).observe(canvas);
 for (const key of controls) {
   const input = $(key);
@@ -453,6 +491,67 @@ $('contrast').oninput = () => {
 };
 $('contrast').onchange = () => syncControls();
 
+async function updateDoppler() {
+  const target = $('planet').value, date = $('utc-date').value, time = $('utc-time').value;
+  const ticket = ++dopplerTicket;
+  const output = $('velocity');
+  $('doppler-epoch').hidden = !target;
+  output.textContent = target ? 'Loading geocentric velocity\u2026' : '';
+  if (doppler !== 1) { doppler = 1; cacheOverlays(); draw(); }
+  if (!target) return;
+  try {
+    const v = await rangeRate(target, date, time);
+    if (ticket !== dopplerTicket) return;
+    doppler = dopplerFactor(v);
+    const delta = 3960 * (doppler - 1);
+    const sign = (n) => (n >= 0 ? '+' : '') + n.toFixed(3);
+    output.textContent = `${sign(v)} km/s \u00b7 ${v < 0 ? 'approaching' : 'receding'}\n${sign(delta)} nm at 3.960 \u00b5m`;
+    cacheOverlays(); draw();
+  } catch (e) {
+    if (ticket === dopplerTicket) output.textContent = e.message;
+  }
+}
+
+for (const id of ['planet', 'utc-date', 'utc-time']) $(id).onchange = () => { syncControls(); updateDoppler(); };
+
+const spectrumDialog = $('spectrum-dialog');
+$('load-spectrum').onclick = () => {
+  $('spectrum-file').value = '';
+  $('spectrum-status').textContent = custom ? `Loaded: ${custom.name}` : '';
+  $('remove-spectrum').hidden = !custom;
+  spectrumDialog.showModal();
+};
+$('cancel-spectrum').onclick = () => spectrumDialog.close();
+$('remove-spectrum').onclick = () => {
+  custom = null; updateSpectrum(); spectrumDialog.close();
+};
+$('custom').onchange = () => { if (custom) custom.shown = $('custom').checked; updateSpectrum(); };
+$('spectrum-form').onsubmit = async (event) => {
+  event.preventDefault();
+  const file = $('spectrum-file').files[0];
+  if (!file) return;
+  const kind = $('spectrum-type').value, unit = $('spectrum-unit').value, rest = $('spectrum-frame').value === 'rest';
+  try {
+    if (file.size > 16 * 1024 ** 2) throw Error('Maximum file size is 16 MiB.');
+    const points = parseSpectrum(await file.text(), unit, kind);
+    if (!spectrumDialog.open) return;
+    const max = points.reduce((largest, [, strength]) => Math.max(largest, Math.abs(strength)), 0) || 1;
+    custom = { points, max, rest, kind, name: file.name, shown: true };
+    updateSpectrum(); spectrumDialog.close();
+  } catch (e) {
+    $('spectrum-status').textContent = e.message;
+  }
+};
+
+function updateSpectrum() {
+  $('custom-toggle').hidden = !custom;
+  if (custom) {
+    $('custom').checked = custom.shown;
+    $('custom-toggle').title = `${custom.name} \u00b7 ${custom.points.length.toLocaleString()} rows \u00b7 ${custom.rest ? 'target rest frame' : 'observer frame'}`;
+  }
+  cacheOverlays(); draw();
+}
+
 function setMoveDetector(state) {
   moveDetector = state;
   $('move-detector').setAttribute('aria-pressed', state);
@@ -476,6 +575,13 @@ for (const btn of viewButtons) btn.onclick = () => {
 };
 $('center').onclick = () => { settings.xd = centerDisperser(settings.filter); syncControls(); compute(); };
 $('full-angles').onclick = () => { bounds = [...fullAngles]; viewFixed = true; highlight(null); };
+$('fit-chip').onclick = resetBounds;
+$('outside').onchange = () => {
+  outside = $('outside').checked;
+  cacheOverlays();
+  if (outside) { bounds = projectedBounds(); viewFixed = true; highlight(null); }
+  else resetBounds();
+};
 $('move-detector').onclick = () => setMoveDetector(!moveDetector);
 $('zoom-in').onclick = () => zoom(.7);
 $('zoom-out').onclick = () => zoom(1 / .7);
@@ -590,8 +696,11 @@ $('fits').onchange = async ({ target }) => {
     const header = await readFitsHeader(file);
     if (ticket !== fitTicket) return;
     const { settings: next, missing } = headerSettings(header);
+    const date = header['DATE-OBS']?.slice(0, 10);
+    const time = /\d\d:\d\d/.exec(header['DATE-OBS']?.slice(10) || '')?.[0] || /\d\d:\d\d/.exec(header.UTSTART || '')?.[0];
+    if (finite(dayIndex(date))) { $('utc-date').value = date; $('utc-time').value = time || '00:00'; }
     if (Object.hasOwn(next, 'ech')) delete settings.patternEch;
-    Object.assign(settings, next); syncControls(); compute(true);
+    Object.assign(settings, next); syncControls(); compute(true); updateDoppler();
     const warning = missing.length ? ` Set manually: ${missing.join(', ')}.` : '';
     $('status').textContent = `${file.name}${header['DATE-OBS'] ? ` (${header['DATE-OBS']})` : ''}.${warning}`;
   } catch (error) {

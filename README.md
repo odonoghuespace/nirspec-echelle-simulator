@@ -26,6 +26,27 @@ desktop app, not a measured Maunakea sky. See the [ESO SkyCalc references](https
 `python tools/export_web_lines.py` regenerates the overlay asset from the
 desktop package's lists and SkyCalc data.
 
+In **Detector**, use **Fit full chip** to restore the whole square detector.
+**Off-chip orders** reveals projected orders outside the chip as you zoom out
+or pan; the coverage table still reports on-chip wavelengths only.
+
+**Load spectrum** reads a local CSV, TSV, or whitespace-delimited text file.
+For example, `3.9530` is one line, `3.9530,1.0` is a weighted line, and a sampled
+spectrum uses wavelength and flux on every row. Choose vacuum wavelength units
+and whether the file is already in the observer frame. No file is uploaded.
+
+### Planet Doppler shift
+
+Select Jupiter, Saturn, Uranus or Neptune and a UTC date (1900–2100), optionally
+with a time. We interpolate daily planet-centre range rates relative to Earth's
+centre from DE440s and JUP365/SAT441/URA182/NEP097 using SPICE's `CN` reception
+light-time correction. The generated data can be reproduced with
+`tools/export_doppler.py`. Positive velocity means receding. We apply
+`lambda_observed = lambda_rest * sqrt((1 + v/c)/(1 - v/c))` to H3+ and imported
+target-rest-frame data only, not to telluric, arc, or observer-frame data. This
+is geocentric planning output: telescope location and planet rotation are not
+included. [NAIF SPICE documentation](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/C/cspice/spkezr_c.html)
+
 The site is served from `docs/`. To test locally, run
 `python -m http.server 8000 --directory docs` and open `http://localhost:8000`.
 To compare the models and exercise the UI, install `playwright` with the Python

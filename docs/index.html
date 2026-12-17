@@ -6,8 +6,8 @@
   <meta name="description" content="Interactive Keck NIRSPEC echelle format simulator for the Aladdin III and H2RG detectors.">
   <title>NIRSPEC Echelle Simulator</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='4' fill='%23171b20'/%3E%3Cpath d='M4 7l16 1M4 12l16 1M4 17l16 1' fill='none' stroke='%2395e3ce' stroke-width='2'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=3">
-  <script type="module" src="./app.js?v=4"></script>
+  <link rel="stylesheet" href="./styles.css?v=5">
+  <script type="module" src="./app.js?v=5"></script>
 </head>
 <body>
   <header class="masthead">
@@ -32,6 +32,15 @@
       <p id="model-warning" class="detail" hidden>Exploratory angles outside the desktop simulator's range. Not verified instrument settings.</p>
       <output id="status" role="status"></output>
       <dl><div><dt>Filter band</dt><dd id="band"></dd></div><div><dt>Visible orders</dt><dd id="order-count"></dd></div></dl>
+      <section class="doppler" aria-labelledby="doppler-title">
+        <h2 id="doppler-title">Planet Doppler shift</h2>
+        <label>Target<select id="planet"><option value="">Off</option></select></label>
+        <div id="doppler-epoch" hidden>
+          <label>UTC date<input id="utc-date" type="date"></label>
+          <label>UTC time<input id="utc-time" type="time" value="00:00"></label>
+        </div>
+        <output id="velocity" role="status"></output>
+      </section>
     </section>
     <section class="workspace" aria-label="Echellogram">
       <div class="plot-bar">
@@ -40,6 +49,7 @@
         </div>
         <div class="plot-tools" role="group" aria-label="Plot tools">
           <button type="button" id="full-angles" title="Full angle range" aria-label="Full angle range"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m0-6 6 6m6-6h6v6m0-6-6 6M3 15v6h6m-6 0 6-6m12 0v6h-6m6 0-6-6"/></svg></button>
+          <button type="button" id="fit-chip" title="Fit full chip" aria-label="Fit full chip" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10"/><path d="M7 3H3v4m14-4h4v4M3 17v4h4m14-4v4h-4"/></svg></button>
           <button type="button" id="move-detector" title="Move detector footprint" aria-label="Move detector footprint" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 7v10m-5-5h10"/></svg></button>
           <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M8 11h6m-3-3v6"/></svg></button>
           <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M8 11h6"/></svg></button>
@@ -51,6 +61,9 @@
         <label class="toggle h3"><input id="h3" type="checkbox">H<sub>3</sub><sup>+</sup></label>
         <label class="toggle sky"><input id="eso" type="checkbox">ESO SkyCalc</label>
         <label class="toggle arc"><input id="arc" type="checkbox">Arc lamps</label>
+        <button type="button" id="load-spectrum">Load spectrum</button>
+        <label class="toggle custom" id="custom-toggle" hidden><input id="custom" type="checkbox" checked>Imported overlay</label>
+        <label class="toggle" id="outside-toggle" hidden><input id="outside" type="checkbox">Off-chip orders</label>
         <label id="sky-contrast" hidden>Sky contrast<input id="contrast" type="range" min="0.5" max="3" step="0.1" value="1"><output id="contrast-value">1.0</output></label>
         <output id="line-status" role="status"></output>
       </div>
@@ -64,6 +77,20 @@
       </div>
     </section>
   </main>
+  <dialog id="spectrum-dialog" aria-labelledby="spectrum-title">
+    <form id="spectrum-form">
+      <h2 id="spectrum-title">Import spectral overlay</h2>
+      <label>File<input type="file" id="spectrum-file" accept=".csv,.tsv,.txt,.dat,text/plain" required></label>
+      <div class="import-options">
+        <label>Data type<select id="spectrum-type"><option value="lines">Line list</option><option value="spectrum">Sampled spectrum</option></select></label>
+        <label>Wavelength unit<select id="spectrum-unit"><option value="um">Micrometres (&micro;m)</option><option value="nm">Nanometres (nm)</option><option value="angstrom">Angstrom (&Aring;)</option></select></label>
+        <label>Wavelength frame<select id="spectrum-frame"><option value="rest">Target rest frame</option><option value="observed">Observed / no shift</option></select></label>
+      </div>
+      <p class="detail import-hint">CSV, TSV or whitespace. Wavelength first, then optional line strength or required spectral flux. Optional wavelength header; vacuum wavelengths.</p>
+      <output id="spectrum-status" role="status"></output>
+      <div class="dialog-actions"><button type="button" id="remove-spectrum" hidden>Remove current</button><button type="button" id="cancel-spectrum">Cancel</button><button type="submit">Import</button></div>
+    </form>
+  </dialog>
   <footer>Optical model based on the NIRSPEC echelle-format routines by James Larkin (UCLA) and Greg Doppmann (Keck). Simulated coverage, not a wavelength calibration. <a href="https://www.eso.org/sci/software/pipelines/skytools/skycalc">ESO SkyCalc</a> (Paranal model, airmass 1.4).</footer>
 </body>
 </html>

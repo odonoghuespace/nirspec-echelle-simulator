@@ -85,6 +85,86 @@ def image_has_orders(page):
     }''')
 
 
+def check_doppler_and_import(page, out):
+    assert page.evaluate('''async () => {
+      const {rangeRate, dopplerFactor, dayIndex} = await import('./doppler.js?v=1');
+      const reference = {jupiter: 19.286186, saturn: -2.821121, uranus: -11.181133, neptune: -24.814705};
+      for (const [planet, expected] of Object.entries(reference)) {
+        const a = await rangeRate(planet, '2013-04-23', '00:00');
+        const b = await rangeRate(planet, '2013-04-24', '00:00');
+        const noon = await rangeRate(planet, '2013-04-23', '12:00');
+        if (Math.abs(a - expected) > 1e-6 || noon !== (a + b) / 2) return false;
+        if (Math.sign(dopplerFactor(a) - 1) !== Math.sign(a)) return false;
+      }
+      return !Number.isFinite(dayIndex('2013-02-29')) && Number.isFinite(dayIndex('2024-02-29')) &&
+        Number.isFinite(await rangeRate('neptune', '2100-12-31', '23:59'));
+    }''')
+    chart = page.locator('#plot')
+
+    def raster():
+        return chart.evaluate('el => el.toDataURL()')
+
+    page.get_by_role('button', name='Detector', exact=True).click()
+    assert page.get_by_role('button', name='Fit full chip').is_visible()
+    home = raster()
+    page.get_by_role('button', name='Zoom out').click()
+    zoomed = raster()
+    assert zoomed != home
+    chart.focus()
+    page.keyboard.press('ArrowLeft')
+    assert raster() != zoomed
+    page.locator('#outside').check()
+    assert image_has_orders(page)
+    page.screenshot(path=out / 'off-chip.png')
+    page.locator('#outside').uncheck()
+    page.get_by_role('button', name='Fit full chip').click()
+
+    page.get_by_role('button', name='Angle', exact=True).click()
+    for key in ('h3', 'eso', 'arc'):
+        page.locator(f'#{key}').uncheck()
+    page.get_by_role('button', name='Load spectrum').click()
+    page.locator('#spectrum-unit').select_option('nm')
+    page.locator('#spectrum-file').set_input_files({'name': 'invalid.csv', 'mimeType': 'text/csv', 'buffer': b'bad,data'})
+    page.get_by_role('button', name='Import', exact=True).click()
+    page.wait_for_function('document.querySelector("#spectrum-status").textContent.includes("Invalid")')
+    page.locator('#spectrum-file').set_input_files({'name': 'lines.csv', 'mimeType': 'text/csv', 'buffer': b'wavelength_nm,strength\n3953,1\n4014,0.7'})
+    page.get_by_role('button', name='Import', exact=True).click()
+    page.locator('#custom-toggle').wait_for(state='visible')
+    page.locator('#utc-date').evaluate('(el) => {el.value = "2013-04-23"; el.dispatchEvent(new Event("change"));}')
+    page.locator('#utc-time').evaluate('(el) => {el.value = "00:00"; el.dispatchEvent(new Event("change"));}')
+    off = raster()
+    page.locator('#planet').select_option('jupiter')
+    page.wait_for_function('document.querySelector("#velocity").textContent.includes("+19.286")')
+    assert raster() != off and 'planet=jupiter' in page.url
+    page.locator('#planet').select_option('saturn')
+    page.wait_for_function('document.querySelector("#velocity").textContent.includes("-2.821")')
+    page.get_by_role('button', name='Load spectrum').click()
+    page.locator('#spectrum-type').select_option('spectrum')
+    page.locator('#spectrum-frame').select_option('observed')
+    page.locator('#spectrum-file').set_input_files({'name': 'spectrum.tsv', 'mimeType': 'text/plain',
+        'buffer': b'wavelength\tflux\n3951\t-1\n3953\t3\n3955\t-2\n3957\t1\n'})
+    page.get_by_role('button', name='Import', exact=True).click()
+    page.wait_for_function('document.querySelector("#custom-toggle").title.includes("spectrum.tsv")')
+    observed = raster()
+    page.locator('#planet').select_option('neptune')
+    page.wait_for_function('document.querySelector("#velocity").textContent.includes("-24.815")')
+    # Canvas antialiasing can vary slightly between frames; compare actual RGB values.
+    assert page.evaluate('''async previous => {
+      const current = document.querySelector('#plot'), ctx = current.getContext('2d');
+      const other = document.createElement('canvas');
+      other.width = current.width; other.height = current.height;
+      const image = new Image(); image.src = previous; await image.decode();
+      const compare = other.getContext('2d'); compare.drawImage(image, 0, 0);
+      const a = ctx.getImageData(0, 0, current.width, current.height).data;
+      const b = compare.getImageData(0, 0, other.width, other.height).data;
+      return a.length === b.length && !a.some((v, i) => Math.abs(v - b[i]) > 4);
+    }''', observed), 'Observer-frame spectrum moved when the selected planet changed'
+    page.screenshot(path=out / 'doppler-spectrum.png')
+    page.get_by_role('button', name='Load spectrum').click()
+    page.get_by_role('button', name='Remove current').click()
+    assert not page.locator('#custom-toggle').is_visible()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('url')
@@ -257,8 +337,16 @@ def main():
             points = [{'x': x + sign * spread, 'y': y, 'id': i} for i, sign in enumerate((-1, 1))] if spread else []
             cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': points})
         assert mobile_chart.evaluate('el => el.toDataURL()') != before_pinch
+        desktop_page.goto(args.url)
+        desktop_page.wait_for_function('document.querySelector("#coverage tr[data-order]") !== null')
+        check_doppler_and_import(desktop_page, args.out)
+        mobile.goto(args.url)
+        mobile.locator('#planet').select_option('neptune')
+        mobile.wait_for_function('document.querySelector("#velocity").textContent.includes("km/s")')
+        assert mobile.evaluate('document.documentElement.scrollWidth === innerWidth')
+        mobile.screenshot(path=args.out / 'mobile-doppler.png', full_page=True)
         assert not failures, failures
-    print('Desktop/mobile rendering, expanded angles, move/pan, overlays, pinch zoom, FITS import and PNG export passed.')
+    print('Desktop/mobile rendering, detector navigation, spectral imports, Doppler, FITS, and PNG export passed.')
 
 
 if __name__ == '__main__':
