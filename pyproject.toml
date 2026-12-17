@@ -34,5 +34,6 @@ where = ["src"]
 [tool.setuptools.package-data]
 nirspec_echelle_simulator = [
   "lib/echelle_simulator_data/data/skycalc_output/*.txt",
+  "doppler_data/*.f32",
 ]
 

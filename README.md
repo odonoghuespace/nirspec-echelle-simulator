@@ -112,6 +112,11 @@ nirspec-echelle-simulator
 - FITS-header loading and automatic detector-era selection
 - Interactive wavelength and order readout
 - Plot zoom, pan, and image export
+- **Spectrum / Doppler...** imports text line lists and sampled spectra and
+  applies the same JPL-based planet Doppler shift as the web app. Import options
+  include vacuum wavelength units and whether the data are in the target rest
+  frame. Selecting a planet shifts H3+ and rest-frame imports; sky lines, arcs,
+  and observed imports remain fixed.
 
 ## FITS configuration
 

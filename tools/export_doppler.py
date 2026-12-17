@@ -32,14 +32,17 @@ def main():
     # Compare interpolation with independent evaluations at UTC noon, including leap days.
     indices = np.unique(np.r_[np.arange(0, count - 1, 19), np.flatnonzero([d.month == 2 and d.day == 29 for d in dates])])
     noon = np.asarray(spice.str2et([str(dates[i]) + 'T12:00:00' for i in indices]))
-    target = Path(__file__).resolve().parents[1] / 'docs' / 'doppler-data'
-    target.mkdir(exist_ok=True)
+    root = Path(__file__).resolve().parents[1]
+    targets = (root / 'docs' / 'doppler-data', root / 'src' / 'nirspec_echelle_simulator' / 'doppler_data')
+    for target in targets:
+        target.mkdir(exist_ok=True)
     for name, (code, _) in PLANETS.items():
         velocity = radial(code, utc).astype('<f4')
         assert np.isfinite(velocity).all() and np.max(np.abs(velocity)) < 50
         error = float(np.max(np.abs(radial(code, noon) - (velocity[indices] + velocity[indices + 1]) / 2)))
         assert error < .005, (name, error)
-        velocity.tofile(target / f'{name}.f32')
+        for target in targets:
+            velocity.tofile(target / f'{name}.f32')
         print(f'{name}: {count:,} daily samples, UTC noon interpolation max error {1000 * error:.2f} m/s', flush=True)
 
 

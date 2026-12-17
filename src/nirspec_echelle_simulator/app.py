@@ -23,6 +23,7 @@ from pathlib import Path
 
 # Use shared Qt setup utility
 _GUI_DIR = Path(__file__).parent
+
 _LIB_DIR = _GUI_DIR / 'lib'
 sys.path.insert(0, str(_LIB_DIR))
 try:
@@ -56,6 +57,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Polygon, Rectangle
 from matplotlib.collections import PatchCollection, LineCollection
 import matplotlib.pyplot as plt
+from nirspec_echelle_simulator.spectral_controls import SpectralControls, draw_imported_spectrum
 
 # ============================================================================
 # H3+ LINE DATA (Precalculated brightest lines at T=700K from h3ppy)
@@ -852,6 +854,8 @@ class EchellogramCanvas(FigureCanvas):
         
         # Line overlay control flags
         self.show_h3p_lines = False
+        self.target_doppler = 1.0
+        self.imported_spectrum = None
         self.show_arc_lines = False
         self.show_eso_spectrum = False  # ESO SkyCalc continuous spectrum overlay
         self.eso_contrast = 1.0  # ESO spectrum contrast multiplier (0.5 to 2.0)
@@ -1686,6 +1690,9 @@ class EchellogramCanvas(FigureCanvas):
         if hasattr(self, 'show_eso_spectrum') and self.show_eso_spectrum:
             self.draw_eso_spectrum(config, orders)
         
+        draw_imported_spectrum(
+            self, orders, lambda corner: angle_to_pixel(*corner, echphi_center, graphi_center)
+        )
         self.axes.set_aspect('equal')
         self.fig.tight_layout()
         self.draw()
@@ -1743,6 +1750,7 @@ class EchellogramCanvas(FigureCanvas):
             
             # Draw each H3+ line that falls within this order's wavelength range
             for line_wavelength, line_intensity in H3P_LINES_700K:
+                line_wavelength *= self.target_doppler
                 if min_lam <= line_wavelength <= max_lam:
                     # Calculate position along order edges
                     if abs(right_lam - left_lam) < 0.0001:
@@ -2272,6 +2280,7 @@ class EchellogramCanvas(FigureCanvas):
                 
                 # Draw each H3+ line that falls within this order's wavelength range
                 for line_wavelength, line_intensity in H3P_LINES_700K:
+                    line_wavelength *= self.target_doppler
                     if min_lam <= line_wavelength <= max_lam:
                         # Calculate position of this line
                         # Linear interpolation: wavelength -> position along order
@@ -2346,6 +2355,9 @@ class EchellogramCanvas(FigureCanvas):
                             'species': 'H3+'
                         })
         
+        draw_imported_spectrum(
+            self, orders, lambda corner: np.degrees((corner[0], corner[1] + GRAHAANG))
+        )
         # Draw arc lamp lines on each order (if enabled)
         if hasattr(self, 'show_arc_lines') and self.show_arc_lines and ARC_LINES:
             # Collect all arc lines from all elements
@@ -2493,6 +2505,7 @@ class NIRSPECSimulatorGUI(QMainWindow):
         self.eso_contrast = 1.0
         
         self.init_ui()
+        self.spectral_controls = SpectralControls(self)
         
         # Initialize H3+ line display (Pro feature)
         self.canvas.show_h3p_lines = False
@@ -2656,6 +2669,9 @@ class NIRSPECSimulatorGUI(QMainWindow):
             display_layout.addWidget(eso_slider_widget)
         
         display_group.setLayout(display_layout)
+        spectral_button = QPushButton("Spectrum / Doppler...")
+        spectral_button.clicked.connect(self.open_spectral_controls)
+        display_layout.addWidget(spectral_button)
         layout.addWidget(display_group)
         
         # Current position info
@@ -2744,6 +2760,9 @@ class NIRSPECSimulatorGUI(QMainWindow):
         open_fits_action = QAction("Load NIRSPEC FITS...", self)
         open_fits_action.triggered.connect(self.load_fits_configuration)
         file_menu.addAction(open_fits_action)
+        spectrum_action = QAction("Spectrum / Doppler...", self)
+        spectrum_action.triggered.connect(self.open_spectral_controls)
+        file_menu.addAction(spectrum_action)
         
         save_action = QAction("Save Image...", self)
         save_action.triggered.connect(self.save_image)
@@ -2769,6 +2788,11 @@ class NIRSPECSimulatorGUI(QMainWindow):
         about_action = QAction("About", self)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
+
+    def open_spectral_controls(self):
+        self.spectral_controls.show()
+        self.spectral_controls.raise_()
+        self.spectral_controls.activateWindow()
 
     def load_fits_configuration(self):
         """Load detector era and instrument settings from a NIRSPEC FITS header."""
@@ -2824,6 +2848,8 @@ class NIRSPECSimulatorGUI(QMainWindow):
                 self.slit_combo.setCurrentIndex(slit_index)
                 self.slit_combo.blockSignals(False)
 
+            self.spectral_controls.apply_header(header)
+            self.canvas.target_doppler = self.spectral_controls.factor
             self.update_echellogram()
             self.setWindowTitle(
                 f"NIRSPEC Echelle Format Simulator Pro - {Path(filename).name}"
