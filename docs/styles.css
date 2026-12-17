@@ -24,6 +24,7 @@ label{display:grid;gap:4px;color:#d3dce0;font-size:13px;min-width:0}
 .detail{font-size:12px;color:var(--muted);margin-top:-8px;font-variant-numeric:tabular-nums}
 .angles{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:8px}
 #status{display:block;margin-top:8px;color:var(--gold);overflow-wrap:anywhere;font-size:12px}
+#model-warning{margin:9px 0;color:var(--gold)}
 #status:empty{display:none}
 dl{margin:16px 0 0;border-top:1px solid var(--edge)}
 dl div{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--edge);font-size:13px}
@@ -32,11 +33,22 @@ dt{color:var(--muted)} dd{margin:0;font-variant-numeric:tabular-nums}
 .segmented,.plot-tools{display:flex;gap:4px}
 .segmented button{min-width:72px}
 .segmented [aria-pressed=true]{background:#1b3834;color:var(--accent);border-color:#4d8d7e}
+.plot-tools [aria-pressed=true]{background:#423821;color:var(--gold);border-color:#a9915c}
 .plot-tools button{display:grid;place-items:center;width:36px;padding:0}
+.overlays{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-bottom:7px;min-height:28px}
+.toggle{display:inline-block;font-size:12px;padding:2px 5px 2px 0;white-space:nowrap;cursor:pointer}
+.toggle input{vertical-align:middle;margin:0 4px 2px 0;accent-color:currentColor}
+.toggle.h3{color:#faaaec}.toggle.sky{color:#8be7f8}.toggle.arc{color:#fae2a0}
+.toggle sub,.toggle sup{line-height:0}
+#sky-contrast{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
+#contrast{width:80px;min-height:24px;accent-color:#8be7f8}
+#contrast-value{min-width:23px;font-variant-numeric:tabular-nums}
+#line-status{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .plot{height:min(69vh,760px);min-height:380px;border:1px solid var(--edge);border-radius:6px;overflow:hidden;background:#121619}
 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
 canvas:active{cursor:grabbing}
+canvas.moving-detector{cursor:move}
 canvas:focus-visible{outline-offset:-3px}
 .readout{justify-content:flex-start;flex-wrap:wrap;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .key{margin-left:auto}.key::before{content:'';display:inline-block;width:12px;margin-right:6px;vertical-align:3px;border-top:2px solid var(--gold)}

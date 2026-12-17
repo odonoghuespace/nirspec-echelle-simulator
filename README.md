@@ -7,10 +7,21 @@ post-upgrade 2048 x 2048 H2RG detector.
 ## Run in your browser
 
 [Open the web simulator](https://odonoghuespace.github.io/nirspec-echelle-simulator/).
-No installation or account is needed. The web version has interactive detector
-and angle views, a table of on-detector wavelength coverage, shareable settings
-in the URL, local FITS and FITS.gz header loading, and PNG export. Spectral-line
-overlays (H3+, arc, and SkyCalc) remain in the desktop version.
+No installation or account is needed. **Angle** starts with the full order
+pattern for the selected configuration. **Full angle range** opens a 0–90°
+overview; **Detector** shows only the projected chip. Drag or use the arrow keys
+to pan, and scroll, pinch, or use the zoom buttons to zoom. Use **Move detector
+footprint** to change the grating setting by clicking or dragging in Angle view.
+Values outside the desktop's angle range are exploratory model output, not
+verified hardware settings.
+
+The browser also includes a detector coverage table, shareable settings in the
+URL, local FITS/FITS.gz header loading, and PNG export. H3+ (the desktop's 700 K
+list), arc lamps and ESO SkyCalc emission peaks are available in both views.
+The sky overlay uses the same 0.95–5.0 µm Paranal model at airmass 1.4 as the
+desktop app, not a measured Maunakea sky. See the [ESO SkyCalc references](https://www.eso.org/sci/software/pipelines/skytools/skycalc).
+`python tools/export_web_lines.py` regenerates the overlay asset from the
+desktop package's lists and SkyCalc data.
 
 The site is served from `docs/`. To test locally, run
 `python -m http.server 8000 --directory docs` and open `http://localhost:8000`.

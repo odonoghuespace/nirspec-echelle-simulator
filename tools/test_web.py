@@ -20,7 +20,7 @@ def compare_model(page):
         for f in desktop.FILTERARR if f.name != 'BLANK'
         for slit, angle, xd in [('0.432x24', 61.2, 33.65), ('0.288x12', 58.92, 34.22), ('42x0.570', 76.31, 37.11)]
     ]
-    models = page.evaluate('async (cases) => { const {simulate} = await import("./model.js"); return cases.map(simulate); }', cases)
+    models = page.evaluate('async (cases) => { const {simulate} = await import("./model.js?v=2"); return cases.map(simulate); }', cases)
     corners = ('lleft', 'lright', 'uright', 'uleft')
     for case, browser in zip(cases, models, strict=True):
         profile = desktop.INSTRUMENT_PROFILES[case['era']]
@@ -44,6 +44,17 @@ def compare_model(page):
                 assert (xyz[:, :2] >= -1e-8).all() and (xyz[:, :2] <= profile.npix + 1e-8).all()
                 assert b['leftlam_um'] - 1e-10 <= a['coverage'][0] <= a['coverage'][1] <= b['rightlam_um'] + 1e-10
     print(f'Desktop/browser parity: {len(cases)} configurations across both NIRSPEC eras.', flush=True)
+    assert page.evaluate('''async () => {
+        const {simulate, defaults, wavelengthAt, lineAcrossOrder} = await import('./model.js?v=2');
+        for (const ech of [1, 24, 48, 81, 89]) for (const xd of [0, 20, 54, 89]) {
+          const model = simulate({...defaults, ech, xd});
+          if (!model.bounds.every(Number.isFinite) || model.orders.some(o => o.n < 1)) return false;
+        }
+        const order = simulate(defaults).orders.find(o => o.n === 19);
+        const lambda = (order.left + order.right) / 2;
+        return [order.angle, order.pixel].every(vertices => lineAcrossOrder(vertices, lambda).every(([x, y]) =>
+          Math.abs(wavelengthAt(vertices, x, y) - lambda) < 1e-10));
+    }''')
 
 
 def fits_payload():
@@ -85,15 +96,18 @@ def main():
             assert image_has_orders(page)
             assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
         compare_model(desktop_page)
+        page = desktop_page
+        assert page.locator('#outline').is_visible()
+        page.get_by_role('button', name='Detector', exact=True).click()
         desktop_page.screenshot(path=args.out / 'desktop-detector.png')
+        mobile.get_by_role('button', name='Detector', exact=True).tap()
         mobile.screenshot(path=args.out / 'mobile-detector.png', full_page=True)
 
-        page = desktop_page
         page.locator('#era').select_option('pre')
         assert '1024' in page.locator('#detector-info').inner_text()
         page.get_by_role('button', name='Angle', exact=True).click()
         assert page.locator('#outline').is_visible() and image_has_orders(page)
-        assert 'era=pre' in page.url and 'view=angle' in page.url
+        assert 'era=pre' in page.url and 'view=detector' not in page.url
         page.screenshot(path=args.out / 'desktop-angle.png')
         def center_readout():
             chart = page.locator('#plot')
@@ -119,6 +133,49 @@ def main():
         assert zoomed != state()
         page.get_by_role('button', name='Reset plot view').click()
         assert center_readout() == initial_readout, 'Reset did not restore the original view'
+
+        chart = page.locator('#plot')
+        box = chart.bounding_box()
+        x, y = box['x'] + box['width'] * .5, box['y'] + box['height'] * .45
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 84, y + 37, steps=5)
+        page.mouse.up()
+        panned = center_readout()
+        assert panned != initial_readout
+        page.locator('#xd').fill('33.85')
+        assert center_readout().split('  ·  ')[-1] == panned.split('  ·  ')[-1]
+        page.get_by_role('button', name='Full angle range').click()
+        full = center_readout()
+        assert full != panned
+        page.get_by_role('button', name='Move detector footprint').click()
+        page.mouse.click(x, y)
+        assert 1 < float(page.locator('#ech').input_value()) < 50
+        assert page.locator('#model-warning').is_visible()
+        assert center_readout() == full  # moving the footprint does not move the axes
+        old_ech = float(page.locator('#ech').input_value())
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 50, y, steps=3)
+        page.mouse.up()
+        assert float(page.locator('#ech').input_value()) > old_ech
+        page.get_by_role('button', name='Move detector footprint').click()
+        page.locator('#ech').fill('61.2')
+        page.locator('#xd').fill('33.65')
+        page.get_by_role('button', name='Reset plot view').click()
+        before_lines = state()
+        with page.expect_response(lambda response: 'spectral-lines.json' in response.url) as data:
+            page.locator('#h3').check()
+        assert data.value.ok and len(data.value.json()['h3']) == len(desktop.H3P_LINES_700K)
+        page.wait_for_function('document.querySelector("#line-status").textContent === ""')
+        assert before_lines != state()
+        before_sky = state()
+        page.locator('#eso').check()
+        assert page.locator('#contrast').is_visible() and before_sky != state()
+        page.locator('#arc').check()
+        settings_url = page.url
+        assert all(f'{key}=1' in settings_url for key in ['eso', 'h3', 'arc'])
+        page.screenshot(path=args.out / 'desktop-overlays.png')
         with page.expect_download() as dl:
             page.get_by_role('button', name='Download plot as PNG').click()
         assert dl.value.suggested_filename == 'nirspec-pre-KL-angle.png'
@@ -141,9 +198,22 @@ def main():
         assert image_has_orders(page)
         mobile.get_by_role('button', name='Angle', exact=True).tap()
         assert mobile.locator('#outline').is_visible() and image_has_orders(mobile)
+        mobile.goto(settings_url)
+        mobile.wait_for_function('document.querySelector("#eso").checked && document.querySelector("#line-status").textContent === ""')
+        assert image_has_orders(mobile) and mobile.evaluate('document.documentElement.scrollWidth === innerWidth')
         mobile.screenshot(path=args.out / 'mobile-angle.png', full_page=True)
+        mobile_chart = mobile.locator('#plot')
+        mobile_chart.scroll_into_view_if_needed()
+        bounds = mobile_chart.bounding_box()
+        x, y = round(bounds['x'] + bounds['width'] / 2), round(bounds['y'] + bounds['height'] / 2)
+        before_pinch = mobile_chart.evaluate('el => el.toDataURL()')
+        cdp = mobile.context.new_cdp_session(mobile)
+        for kind, spread in [('touchStart', 25), ('touchMove', 65), ('touchEnd', 0)]:
+            points = [{'x': x + sign * spread, 'y': y, 'id': i} for i, sign in enumerate((-1, 1))] if spread else []
+            cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': points})
+        assert mobile_chart.evaluate('el => el.toDataURL()') != before_pinch
         assert not failures, failures
-    print('Desktop/mobile rendering, controls, FITS and gzip import, zoom, and PNG export passed.')
+    print('Desktop/mobile rendering, expanded angles, move/pan, overlays, pinch zoom, FITS import and PNG export passed.')
 
 
 if __name__ == '__main__':

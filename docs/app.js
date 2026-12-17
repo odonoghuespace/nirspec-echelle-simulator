@@ -1,5 +1,5 @@
-import { defaults, profiles, filters, slits, limits, simulate, centerDisperser, clamp, wavelengthAt } from './model.js';
-import { readFitsHeader, headerSettings } from './fits.js';
+import { defaults, profiles, filters, slits, limits, simulate, centerDisperser, clamp, wavelengthAt, lineAcrossOrder } from './model.js?v=2';
+import { readFitsHeader, headerSettings } from './fits.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('plot'), ctx = canvas.getContext('2d');
@@ -14,6 +14,10 @@ const palette = (t) => {
 
 let settings = { ...defaults }, model, width, height, frame, home, bounds;
 let highlighted = null, selected = null, drag = null, fitTicket = 0;
+let viewFixed = false, moveDetector = false, lines, lineRequest, overlayByOrder = new Map();
+const lineKeys = ['h3', 'eso', 'arc'];
+const pointers = new Map();
+const fullAngles = [0, 90, 0, 90];
 
 function readURL() {
   const q = new URLSearchParams(location.search);
@@ -24,16 +28,22 @@ function readURL() {
     const value = Number(q.get(key));
     if (q.has(key) && value >= limits[key][0] && value <= limits[key][1]) settings[key] = Math.round(value * 100) / 100;
   }
-  if (q.get('view') === 'angle') settings.view = 'angle';
+  if (q.get('view') === 'detector') settings.view = 'detector';
+  for (const key of lineKeys) settings[key] = q.get(key) === '1';
+  if (+q.get('contrast') >= .5 && +q.get('contrast') <= 3) settings.contrast = +q.get('contrast');
 }
 
 function syncControls(activeInput = null) {
   for (const key of controls) if (key !== activeInput) $(key).value = settings[key];
+  for (const key of lineKeys) $(key).checked = settings[key];
+  $('contrast').value = settings.contrast;
+  $('contrast-value').textContent = settings.contrast.toFixed(1);
+  $('sky-contrast').hidden = !settings.eso;
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
   const url = new URL(location.href);
   for (const key of Object.keys(settings)) {
     if (settings[key] === defaults[key]) url.searchParams.delete(key);
-    else url.searchParams.set(key, settings[key]);
+    else url.searchParams.set(key, settings[key] === true ? '1' : settings[key]);
   }
   history.replaceState(null, '', url);
 }
@@ -93,6 +103,7 @@ function highlight(n) {
 }
 
 function resetBounds() {
+  viewFixed = false;
   bounds = [...home];
   $('cursor').textContent = '\u2014';
   highlight(null);
@@ -104,19 +115,82 @@ function compute(reset = false) {
   $('detector-info').textContent = `${profile.pixels} \u00d7 ${profile.pixels} px \u00b7 ${profile.spatial}\u2033/px spatial`;
   $('band').textContent = `${passband[0].toFixed(3)}\u2013${passband[1].toFixed(3)} \u00b5m`;
   $('order-count').textContent = model.orders.filter((o) => o.coverage).length;
+  $('model-warning').hidden = settings.ech >= 50 && settings.ech <= 80 && settings.xd >= 25 && settings.xd <= 50;
   $('outline').hidden = settings.view !== 'angle';
+  $('full-angles').hidden = $('move-detector').hidden = settings.view !== 'angle';
   for (const btn of viewButtons) btn.setAttribute('aria-pressed', btn.dataset.view === settings.view);
   home = settings.view === 'detector' ? [0, profile.pixels, 0, profile.pixels] : [...model.bounds];
   if (settings.view === 'angle') {
-    for (const [x, y] of detector) {
-      home[0] = Math.min(home[0], x - .08); home[1] = Math.max(home[1], x + .08);
-      home[2] = Math.min(home[2], y - .08); home[3] = Math.max(home[3], y + .08);
+    for (const [x, y] of [...detector, ...model.orders.flatMap((o) => o.angle)]) {
+      home[0] = Math.min(home[0], x - .12); home[1] = Math.max(home[1], x + .12);
+      home[2] = Math.min(home[2], y - .12); home[3] = Math.max(home[3], y + .12);
     }
   }
+  cacheOverlays();
+  updateLineStatus();
   updateRows();
   if (!model.orders.some((o) => o.n === selected && o.coverage)) selected = null;
-  if (reset) resetBounds();
-  highlight(null);
+  if (reset || !viewFixed) resetBounds();
+  else highlight(null);
+}
+
+async function refreshOverlays() {
+  if (!lineKeys.some((key) => settings[key])) { $('line-status').textContent = ''; draw(); return; }
+  if (!lines) {
+    $('line-status').textContent = 'Loading line lists\u2026';
+    try {
+      lineRequest ??= fetch('./spectral-lines.json?v=2').then((response) => {
+        if (!response.ok) throw Error(`HTTP ${response.status}`);
+        return response.json();
+      });
+      lines = await lineRequest;
+    } catch (e) {
+      lineRequest = null;
+      $('line-status').textContent = `Line lists unavailable (${e.message}).`;
+      return;
+    }
+  }
+  updateLineStatus();
+  cacheOverlays(); draw();
+}
+
+function updateLineStatus() {
+  if (lines) $('line-status').textContent = settings.eso && (model.passband[0] < .95 || model.passband[1] > 5)
+    ? 'SkyCalc reference covers 0.95\u20135.00 \u00b5m.' : '';
+}
+
+function lineSlice(list, min, max) {
+  function lowerBound(value) {
+    let start = 0, end = list.length;
+    while (start < end) {
+      const mid = (start + end) >> 1;
+      if (list[mid][0] < value) start = mid + 1; else end = mid;
+    }
+    return start;
+  }
+  return list.slice(lowerBound(min), lowerBound(max + 1e-10));
+}
+
+function cacheOverlays() {
+  overlayByOrder.clear();
+  if (!lines || !lineKeys.some((key) => settings[key])) return;
+  const detector = settings.view === 'detector';
+  for (const o of model.orders) {
+    if (detector && !o.coverage) continue;
+    const [min, max] = detector ? o.coverage : [o.left, o.right];
+    const result = {};
+    if (settings.h3) result.h3 = lineSlice(lines.h3, min, max).map(([w, s]) => [w, s, 'H\u2083\u207a']);
+    if (settings.arc) {
+      result.arc = Object.entries(lines.arc).flatMap(([name, list]) =>
+        list.filter(([w]) => w >= min && w <= max).map(([w, s]) => [w, s, name]));
+    }
+    if (settings.eso) {
+      const sky = lineSlice(lines.eso, min, max);
+      const peak = sky.reduce((top, [, s]) => Math.max(top, s), 0);
+      if (peak > 0) result.eso = sky.map(([w, s]) => [w, s / peak, 'ESO SkyCalc']);
+    }
+    overlayByOrder.set(o.n, result);
+  }
 }
 
 function resize() {
@@ -142,6 +216,72 @@ function polygon(c, points) {
   c.beginPath();
   points.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](...toScreen(p)));
   c.closePath();
+}
+
+const styles = { h3: '#ffa9ed', arc: '#ffe09b', eso: '#89e4fa' };
+
+function strengthOf(key, flux) {
+  return key === 'eso' ? flux ** (1 / settings.contrast) : Math.sqrt(flux);
+}
+
+function drawOverlay(c, order, detector) {
+  const linesOfOrder = overlayByOrder.get(order.n);
+  if (!linesOfOrder) return;
+  const points = detector ? order.pixel : order.angle;
+  for (const key of ['eso', 'arc', 'h3']) {
+    c.strokeStyle = styles[key];
+    let segments = linesOfOrder[key] || [];
+    if (key === 'eso' && segments.length > 1) {
+      // At overview zoom, show the brightest line per screen bin rather than
+      // painting a solid band. Zoom resolves the individual peaks again.
+      const [a, b] = toScreen(points[0]), [x, y] = toScreen(points[1]);
+      const pixelsPerUm = Math.hypot(x - a, y - b) / (order.right - order.left);
+      const bins = new Map();
+      for (const line of segments) {
+        const bin = Math.floor((line[0] - order.left) * pixelsPerUm / 1.6);
+        if (!bins.has(bin) || bins.get(bin)[1] < line[1]) bins.set(bin, line);
+      }
+      segments = bins.values();
+    }
+    for (const [w, flux] of segments) {
+      const strength = strengthOf(key, flux);
+      if (key === 'eso' && strength < .045) continue;
+      const p = lineAcrossOrder(points, w).map(toScreen);
+      if (p.every(([x]) => x < frame.left) || p.every(([x]) => x > frame.left + frame.w) ||
+          p.every(([, y]) => y < frame.top) || p.every(([, y]) => y > frame.bottom)) continue;
+      c.globalAlpha = key === 'eso' ? .13 + .67 * strength : .36 + .64 * strength;
+      c.lineWidth = key === 'eso' ? .65 + .9 * strength : .9 + .8 * strength;
+      c.beginPath(); c.moveTo(...p[0]); c.lineTo(...p[1]); c.lineTo(...p[2]); c.stroke();
+    }
+  }
+  c.globalAlpha = 1;
+}
+
+function distToSegment(x, y, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y);
+}
+
+function closestLine(order, detector, x, y, wave) {
+  const list = overlayByOrder.get(order.n);
+  const points = detector ? order.pixel : order.angle;
+  if (!list) return '';
+  let distance = 5, result = '';
+  for (const [key, entries] of Object.entries(list)) {
+    // Bound the search with local wavelength scale, then compare actual screen-space distance.
+    const w0 = wavelengthAt(points, ...toData(x + 5, y));
+    const w1 = wavelengthAt(points, ...toData(x, y + 5));
+    const span = Math.abs((w0 ?? wave) - wave) + Math.abs((w1 ?? wave) - wave);
+    const candidates = key === 'eso' && span > 0 ? lineSlice(entries, wave - span * 2, wave + span * 2) : entries;
+    for (const [w, s, name] of candidates) {
+      if (key === 'eso' && strengthOf(key, s) < .045) continue;
+      const [a, b, c] = lineAcrossOrder(points, w).map(toScreen);
+      const d = Math.min(distToSegment(x, y, a, b), distToSegment(x, y, b, c));
+      if (d < distance) { distance = d; result = `${name} ${w.toFixed(5)} \u00b5m  \u00b7  `; }
+    }
+  }
+  return result;
 }
 
 function ticks(a, b, spacing) {
@@ -204,6 +344,7 @@ function draw(c = ctx, backing = canvas) {
     polygon(c, points);
     c.fillStyle = color; c.globalAlpha = active ? .86 : .57; c.fill();
     c.globalAlpha = 1; c.strokeStyle = active ? '#fff' : color; c.lineWidth = active ? 2 : .7; c.stroke();
+    drawOverlay(c, order, detectorView);
     const [x, y] = toScreen([0, 1].map((k) => points.reduce((sum, p) => sum + p[k], 0) / points.length));
     const xs = points.map((p) => toScreen(p)[0]);
     if (Math.max(...xs) - Math.min(...xs) > 27 && x >= left + 13 && x <= left + w - 13 && y > top + 6 && y < top + h - 6) labels.push({ x, y, n: order.n, active });
@@ -228,16 +369,19 @@ function draw(c = ctx, backing = canvas) {
 }
 
 function zoom(factor, x, y) {
-  const scale = (bounds[1] - bounds[0]) / (home[1] - home[0]);
-  const m = clamp(scale * factor, .025, 3) / scale;
+  const span = bounds[1] - bounds[0];
+  const detector = settings.view === 'detector';
+  const m = clamp(span * factor, detector ? 8 : .03, detector ? model.profile.pixels * 6 : 130) / span;
   const pivot = frame && x != null ? toData(x, y) : [ (bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2 ];
   bounds = bounds.map((v, i) => pivot[i >> 1] + (v - pivot[i >> 1]) * m);
+  viewFixed = true;
   draw();
 }
 
 function pan(dx, dy) {
   const original = toData(0, 0), next = toData(dx, dy);
   bounds = bounds.map((v, i) => v + original[i >> 1] - next[i >> 1]);
+  viewFixed = true;
   draw();
 }
 
@@ -253,7 +397,7 @@ function inspect(event) {
     if (detector && (!o.coverage || a < 0 || b < 0 || a > model.profile.pixels || b > model.profile.pixels)) continue;
     const wavelength = wavelengthAt(detector ? o.pixel : o.angle, a, b);
     if (wavelength != null) {
-      $('cursor').textContent = `Order ${o.n}  \u00b7  ${wavelength.toFixed(5)} \u00b5m  \u00b7  ${pos}`;
+      $('cursor').textContent = `${closestLine(o, detector, x, y, wavelength)}Order ${o.n}  \u00b7  ${wavelength.toFixed(5)} \u00b5m  \u00b7  ${pos}`;
       highlight(o.n); return;
     }
   }
@@ -265,10 +409,11 @@ $('settings').onsubmit = (event) => event.preventDefault();
 for (const [id, values] of [['filter', filters], ['slit', slits]]) {
   $(id).replaceChildren(...Object.keys(values).map((value) => new Option(value, value)));
 }
-readURL(); syncControls(); compute(true);
+readURL(); syncControls(); compute(true); refreshOverlays();
 new ResizeObserver(resize).observe(canvas);
 for (const key of controls) {
   const input = $(key);
+  if (limits[key]) [input.min, input.max] = limits[key];
   input.oninput = () => {
     const value = limits[key] ? input.valueAsNumber : input.value;
     if (limits[key] && (!finite(value) || value < limits[key][0] || value > limits[key][1])) return;
@@ -276,45 +421,117 @@ for (const key of controls) {
     settings[key] = value;
     if (key === 'filter' || key === 'era') $('status').textContent = '';
     syncControls(key);
-    compute(key === 'era' || (settings.view === 'angle' && ['filter', 'ech', 'xd'].includes(key)));
+    compute(key === 'era' && settings.view === 'detector');
   };
   if (limits[key]) input.onchange = () => {
     const v = input.valueAsNumber;
     const value = finite(v) ? Math.round(clamp(v, ...limits[key]) * 100) / 100 : settings[key];
     const changed = settings[key] !== value;
     settings[key] = value; syncControls();
-    if (changed) compute(settings.view === 'angle');
+    if (changed) compute();
   };
 }
+for (const key of lineKeys) $(key).onchange = () => {
+  settings[key] = $(key).checked; syncControls(); refreshOverlays();
+};
+$('contrast').oninput = () => {
+  settings.contrast = $('contrast').valueAsNumber;
+  $('contrast-value').textContent = settings.contrast.toFixed(1); draw();
+};
+$('contrast').onchange = () => syncControls();
+
+function setMoveDetector(state) {
+  moveDetector = state;
+  $('move-detector').setAttribute('aria-pressed', state);
+  canvas.classList.toggle('moving-detector', state);
+}
+
+function setAngles(ech, xd, sync = true) {
+  for (const [key, value] of [['ech', ech], ['xd', xd]]) {
+    settings[key] = Math.round(clamp(value, ...limits[key]) * 100) / 100;
+  }
+  if (sync) syncControls();
+  else for (const key of ['ech', 'xd']) $(key).value = settings[key];
+  viewFixed = true; compute();
+}
+
 for (const btn of viewButtons) btn.onclick = () => {
   if (settings.view === btn.dataset.view) return;
+  setMoveDetector(false);
   settings.view = btn.dataset.view; syncControls(); compute(true);
 };
-$('center').onclick = () => { settings.xd = centerDisperser(settings.filter); syncControls(); compute(settings.view === 'angle'); };
+$('center').onclick = () => { settings.xd = centerDisperser(settings.filter); syncControls(); compute(); };
+$('full-angles').onclick = () => { bounds = [...fullAngles]; viewFixed = true; highlight(null); };
+$('move-detector').onclick = () => setMoveDetector(!moveDetector);
 $('zoom-in').onclick = () => zoom(.7);
 $('zoom-out').onclick = () => zoom(1 / .7);
 $('reset').onclick = resetBounds;
 canvas.addEventListener('wheel', (event) => {
-  event.preventDefault(); zoom(Math.exp(clamp(event.deltaY * (event.deltaMode ? .07 : .002), -.5, .5)), event.offsetX, event.offsetY);
+  event.preventDefault();
+  if (event.shiftKey || (Math.abs(event.deltaX) > Math.abs(event.deltaY) && !event.ctrlKey)) {
+    pan(-(event.deltaX || event.deltaY), event.shiftKey ? 0 : -event.deltaY); return;
+  }
+  zoom(Math.exp(clamp(event.deltaY * (event.deltaMode ? .07 : .002), -.5, .5)), event.offsetX, event.offsetY);
 }, { passive: false });
+
+function gesture() {
+  const [a, b] = pointers.values();
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+}
+
+function insidePlot(x, y) {
+  return x >= frame.left && x <= frame.left + frame.w && y >= frame.top && y <= frame.bottom;
+}
+
 canvas.onpointerdown = (event) => {
-  if (drag || event.button !== 0) return;
+  if (event.button !== 0 || pointers.size >= 2 || !frame) return;
   canvas.setPointerCapture(event.pointerId);
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  const pos = { x: event.offsetX, y: event.offsetY };
+  pointers.set(event.pointerId, pos);
+  if (pointers.size === 2) { drag = null; return; }
+  drag = { start: pos, last: pos, ech: settings.ech, xd: settings.xd,
+    box: moveDetector && insidePlot(pos.x, pos.y), moved: false };
 };
 canvas.onpointermove = (event) => {
-  if (drag && event.pointerId === drag.id) {
-    pan(event.clientX - drag.x, event.clientY - drag.y);
-    drag.x = event.clientX; drag.y = event.clientY;
-  } else if (!drag) inspect(event);
+  if (!pointers.has(event.pointerId)) { if (!pointers.size) inspect(event); return; }
+  const before = pointers.size === 2 ? gesture() : null;
+  const pos = { x: event.offsetX, y: event.offsetY };
+  pointers.set(event.pointerId, pos);
+  if (before) {
+    const next = gesture();
+    if (before.distance > 0 && next.distance > 0) {
+      zoom(before.distance / next.distance, before.x, before.y);
+      pan(next.x - before.x, next.y - before.y);
+    }
+  } else if (drag) {
+    if (Math.hypot(pos.x - drag.start.x, pos.y - drag.start.y) > 3) drag.moved = true;
+    if (drag.box && drag.moved) {
+      const start = toData(drag.start.x, drag.start.y), point = toData(pos.x, pos.y);
+      setAngles(drag.ech + point[0] - start[0], drag.xd + point[1] - start[1], false);
+    } else if (!drag.box && drag.moved) pan(pos.x - drag.last.x, pos.y - drag.last.y);
+    drag.last = pos;
+  }
 };
-canvas.onpointerup = (event) => { if (drag?.id === event.pointerId) { drag = null; inspect(event); } };
-canvas.onlostpointercapture = () => { drag = null; };
+canvas.onpointerup = (event) => {
+  if (!pointers.delete(event.pointerId)) return;
+  if (drag?.box) {
+    if (!drag.moved && insidePlot(event.offsetX, event.offsetY)) setAngles(...toData(event.offsetX, event.offsetY));
+    else syncControls();
+  }
+  drag = null;
+  if (!pointers.size) inspect(event);
+};
+canvas.onlostpointercapture = (event) => {
+  if (pointers.delete(event.pointerId)) {
+    if (drag?.box) syncControls();
+    drag = null;
+  }
+};
 canvas.onpointerleave = () => { $('cursor').textContent = '\u2014'; highlight(null); };
 canvas.onkeydown = (event) => {
   const actions = { ArrowLeft: () => pan(32, 0), ArrowRight: () => pan(-32, 0),
     ArrowUp: () => pan(0, 32), ArrowDown: () => pan(0, -32), '+': () => zoom(.7), '=': () => zoom(.7),
-    '-': () => zoom(1 / .7), Home: resetBounds };
+    '-': () => zoom(1 / .7), Home: resetBounds, Escape: () => setMoveDetector(false) };
   if (Object.hasOwn(actions, event.key)) { event.preventDefault(); actions[event.key](); }
 };
 $('save').onclick = () => {

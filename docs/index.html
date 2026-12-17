@@ -6,8 +6,8 @@
   <meta name="description" content="Interactive Keck NIRSPEC echelle format simulator for the Aladdin III and H2RG detectors.">
   <title>NIRSPEC Echelle Simulator</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='4' fill='%23171b20'/%3E%3Cpath d='M4 7l16 1M4 12l16 1M4 17l16 1' fill='none' stroke='%2395e3ce' stroke-width='2'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=1">
-  <script type="module" src="./app.js?v=1"></script>
+  <link rel="stylesheet" href="./styles.css?v=2">
+  <script type="module" src="./app.js?v=2"></script>
 </head>
 <body>
   <header class="masthead">
@@ -23,25 +23,35 @@
         <label>Filter<select id="filter"></select></label>
         <label>Slit (arcsec)<select id="slit"></select></label>
         <div class="angles">
-          <label>Echelle (&deg;)<input id="ech" type="number" min="50" max="80" step="0.01" inputmode="decimal"></label>
-          <label>Cross-disperser (&deg;)<input id="xd" type="number" min="25" max="50" step="0.01" inputmode="decimal"></label>
+          <label>Echelle (&deg;)<input id="ech" type="number" step="0.01" inputmode="decimal"></label>
+          <label>Cross-disperser (&deg;)<input id="xd" type="number" step="0.01" inputmode="decimal"></label>
         </div>
         <button type="button" id="center">Center cross-disperser</button>
       </form>
+      <p id="model-warning" class="detail" hidden>Exploratory angles outside the desktop simulator's range. Not verified instrument settings.</p>
       <output id="status" role="status"></output>
       <dl><div><dt>Filter band</dt><dd id="band"></dd></div><div><dt>Visible orders</dt><dd id="order-count"></dd></div></dl>
     </section>
     <section class="workspace" aria-label="Echellogram">
       <div class="plot-bar">
         <div class="segmented" role="group" aria-label="Plot view">
-          <button type="button" data-view="detector" aria-pressed="true">Detector</button><button type="button" data-view="angle" aria-pressed="false">Angle</button>
+          <button type="button" data-view="angle" aria-pressed="true">Angle</button><button type="button" data-view="detector" aria-pressed="false">Detector</button>
         </div>
         <div class="plot-tools" role="group" aria-label="Plot tools">
+          <button type="button" id="full-angles" title="Full angle range" aria-label="Full angle range"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m0-6 6 6m6-6h6v6m0-6-6 6M3 15v6h6m-6 0 6-6m12 0v6h-6m6 0-6-6"/></svg></button>
+          <button type="button" id="move-detector" title="Move detector footprint" aria-label="Move detector footprint" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 7v10m-5-5h10"/></svg></button>
           <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M8 11h6m-3-3v6"/></svg></button>
           <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M8 11h6"/></svg></button>
           <button type="button" id="reset" title="Reset plot view" aria-label="Reset plot view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 3 6.7M3 12V5m0 7h7"/></svg></button>
           <button type="button" id="save" title="Download plot as PNG" aria-label="Download plot as PNG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg></button>
         </div>
+      </div>
+      <div class="overlays" role="group" aria-label="Spectral overlays">
+        <label class="toggle h3"><input id="h3" type="checkbox">H<sub>3</sub><sup>+</sup></label>
+        <label class="toggle sky"><input id="eso" type="checkbox">ESO SkyCalc</label>
+        <label class="toggle arc"><input id="arc" type="checkbox">Arc lamps</label>
+        <label id="sky-contrast" hidden>Sky contrast<input id="contrast" type="range" min="0.5" max="3" step="0.1" value="1"><output id="contrast-value">1.0</output></label>
+        <output id="line-status" role="status"></output>
       </div>
       <div class="plot"><canvas id="plot" tabindex="0" aria-label="Interactive echellogram. Drag or use the arrow keys to pan, and scroll or use plus and minus to zoom."></canvas></div>
       <div class="readout"><span id="cursor">&mdash;</span><span class="key" id="outline" hidden>Detector footprint</span></div>
@@ -53,6 +63,6 @@
       </div>
     </section>
   </main>
-  <footer>Optical model based on the NIRSPEC echelle-format routines by James Larkin (UCLA) and Greg Doppmann (Keck). Simulated coverage, not a wavelength calibration.</footer>
+  <footer>Optical model based on the NIRSPEC echelle-format routines by James Larkin (UCLA) and Greg Doppmann (Keck). Simulated coverage, not a wavelength calibration. <a href="https://www.eso.org/sci/software/pipelines/skytools/skycalc">ESO SkyCalc</a> (Paranal model, airmass 1.4).</footer>
 </body>
 </html>

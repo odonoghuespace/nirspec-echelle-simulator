@@ -34,8 +34,9 @@ export const slits = Object.fromEntries([
   ['42x0.380', 42, .38], ['42x0.570', 42, .57], ['42x0.760', 42, .76],
 ].map(([name, ...args]) => [name, args]));
 
-export const defaults = { era: 'post', filter: 'KL', slit: '0.432x24', ech: 61.2, xd: 33.65, view: 'detector' };
-export const limits = { ech: [50, 80], xd: [25, 50] };
+export const defaults = { era: 'post', filter: 'KL', slit: '0.432x24', ech: 61.2, xd: 33.65, view: 'angle', h3: false, eso: false, arc: false, contrast: 1 };
+// Exploratory model domain, not the mechanical travel limits of the instrument.
+export const limits = { ech: [1, 89], xd: [0, 89] };
 export const clamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi));
 
 export function centerDisperser(filter) {
@@ -87,6 +88,12 @@ export function wavelengthAt(points, x, y) {
   return null;
 }
 
+export function lineAcrossOrder(points, wavelength) {
+  const [a, b, c, d] = points;
+  const t = (wavelength - a[2]) / (b[2] - a[2]);
+  return [lerp(a, b, t), lerp(a, c, t), lerp(d, c, t)];
+}
+
 export function simulate({ era, filter, slit, ech, xd }) {
   const profile = profiles[era];
   const [lo, hi, m, aspect] = filters[filter];
@@ -98,27 +105,35 @@ export function simulate({ era, filter, slit, ech, xd }) {
   let ex0 = Infinity, ex1 = -Infinity;
   for (let i = 0; i < 1000; i++) {
     const w = lo + (hi - lo) * i / 999;
-    const angle = eAngle(w, orderOf(w));
+    const order = orderOf(w);
+    if (order <= 0) continue;
+    const angle = eAngle(w, order);
     if (Number.isFinite(angle)) { ex0 = Math.min(ex0, angle); ex1 = Math.max(ex1, angle); }
   }
-  const ex = (ex0 + ex1) / 2, gx = (xd - 25) * DEG;
+  const ex = Number.isFinite(ex0 + ex1) ? (ex0 + ex1) / 2 : ech * DEG;
+  const gx = (xd - 25) * DEG;
   const gy0 = gAngle(lo), gy1 = gAngle(hi), gy = (gy0 + gy1) / 2;
   const h = (gy1 - gy0) * .75 * Math.max(1, aspect) / DEG;
-  const w = (ex1 - ex0) * .75 / Math.min(1, aspect) / DEG;
+  const w = Number.isFinite(ex0 + ex1) ? (ex1 - ex0) * .75 / Math.min(1, aspect) / DEG : 1;
   const half = profile.pixels / 2;
   const detector = [[-half, -half], [half, -half], [half, half], [-half, half]].map(([x, y], i) =>
     toAngle(corner(profile.pitch, ex, gx, x, y, DIST_X[i], DIST_Y[i])));
   const orders = [];
   for (let n = orderOf(hi); n <= orderOf(lo); n++) {
-    const left = Math.max(lo, blaze / (n + .5)), right = Math.min(hi, blaze / (n - .5));
+    if (n <= 0) continue;
+    const left = Math.max(lo, blaze / (n + .5));
+    // At exploratory grazing angles, truncate a band at the real diffraction domain.
+    const right = Math.min(hi, blaze / (n - .5), ech > 80 ? 1000 * ECH / n : Infinity);
     const el = eAngle(left, n), er = eAngle(right, n), gl = gAngle(left), gr = gAngle(right);
     if (![el, er, gl, gr].every(Number.isFinite) || right <= left) continue;
     const vertices = [[el, gl, -halfSlit, left], [er, gr, -halfSlit, right],
       [er, gr, halfSlit, right], [el, gl, halfSlit, left]].map(([e, g, y, lam]) =>
       [...corner(profile.pitch, e, g, 0, y, 465, 406), lam]);
     const angle = vertices.map(([x, y, lam]) => [...toAngle([x, y]), lam]);
-    const pixel = vertices.map(([x, y, lam]) => [...toPixel(profile, ex, gx, x, y), lam]);
-    const visible = clipToDetector(pixel, profile.pixels);
+    // The inverse projection is local. Reject the far side of its tangent singularity.
+    const projects = vertices.every(([x, y]) => Math.max(Math.abs(x - ex), Math.abs(y - gx)) < Math.PI / 4);
+    const pixel = projects ? vertices.map(([x, y, lam]) => [...toPixel(profile, ex, gx, x, y), lam]) : [];
+    const visible = pixel.length ? clipToDetector(pixel, profile.pixels) : [];
     const wave = visible.map((p) => p[2]);
     orders.push({ n, left, right, angle, pixel, visible, coverage: wave.length ? [Math.min(...wave), Math.max(...wave)] : null });
   }
